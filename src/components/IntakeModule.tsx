@@ -7,16 +7,23 @@ import {
   Sparkles,
   Trash2,
   Check,
+  X,
 } from 'lucide-react';
 import { AsalLokasi, CustomerMaster, InvoiceRecord, TipeKegiatan } from '../types';
 import { formatRupiah, getInfoHariIni } from '../utils/terbilang';
-import { sanitizeInvoiceId } from '../firebaseService';
+import {
+  parseSheetDate,
+  parseSheetNumber,
+  sanitizeInvoiceId,
+} from '../services/sheetsBridge';
 
 interface IntakeModuleProps {
   invoices: InvoiceRecord[];
   customers: CustomerMaster[];
   collectors: string[];
+  activeSheetName: string;
   onAddInvoices: (newInvoices: InvoiceRecord[]) => void;
+  onClose?: () => void;
 }
 
 interface ParsedRow {
@@ -31,55 +38,26 @@ interface ParsedRow {
   tipeKegiatan: TipeKegiatan;
   isDuplicateInDb: boolean;
   isDuplicateInPaste: boolean;
-  verifikasiPajak: boolean;
-}
-
-function normalisasiTanggalInput(raw: string, fallbackYmd: string): string {
-  const s = (raw || '').trim();
-  if (!s) return fallbackYmd;
-  // Cek YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  // Cek DD/MM/YYYY atau DD-MM-YYYY
-  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-  if (m) {
-    const d = m[1].padStart(2, '0');
-    const mo = m[2].padStart(2, '0');
-    let y = m[3];
-    if (y.length === 2) y = '20' + y;
-    return `${y}-${mo}-${d}`;
-  }
-  return fallbackYmd;
-}
-
-function bersihkanNominal(raw: string): number {
-  const s = (raw || '').trim();
-  if (!s) return 0;
-  // Hilangkan Rp dan spasi
-  const clean = s.replace(/[Rp\s]/gi, '');
-  // Deteksi jika berakhir dengan .00 atau ,00
-  const withoutDec = clean.replace(/[.,]\d{2}$/, '');
-  const digitsOnly = withoutDec.replace(/[^\d]/g, '');
-  return parseInt(digitsOnly || '0', 10);
 }
 
 const SAMPLE_PASTE_TSV = `26/11/2026\t12600060477\tPT. SURYA BUANA LESTARIJAYA\t857.100\tSentul
-28/11/2026\t12600088101\tPT. HERO SUPERMARKET TBK\t14.250.000\tGW
-28/11/2026\t12600088102\tPT. BUMI BERKAH BOGA\t6.780.000\tGW
-28/11/2026\t12600088103\tABBASY MART\t3.420.000\tSentul`;
+28/11/2026\t12600088101\tPT. HERO SUPERMARKET TBK\tRp9.636.454\tGW
+28/11/2026\t12600088102\tPT. BUMI BERKAH BOGA\tRp 618,368.03\tGW
+2026-11-28\t12600088103\tABBASY MART\t1,375,400\tSentul`;
 
 export const IntakeModule: React.FC<IntakeModuleProps> = ({
   invoices,
   customers,
   collectors,
+  activeSheetName,
   onAddInvoices,
+  onClose,
 }) => {
   const { ymd } = getInfoHariIni();
   const [activeTab, setActiveTab] = useState<'paste' | 'manual'>('paste');
   const [defaultAsal, setDefaultAsal] = useState<AsalLokasi>('Sentul');
   const [rawPaste, setRawPaste] = useState<string>('');
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // State Input Manual Cepat
   const [manTgl, setManTgl] = useState<string>(ymd);
   const [manNoFaktur, setManNoFaktur] = useState<string>('');
   const [manPelanggan, setManPelanggan] = useState<string>('');
@@ -87,21 +65,12 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
   const [manAsal, setManAsal] = useState<AsalLokasi>('Sentul');
   const [manKolektor, setManKolektor] = useState<string>(collectors[0] || 'Ackhif');
   const [manKegiatan, setManKegiatan] = useState<TipeKegiatan>('Tukar Faktur');
-  const [manPajak, setManPajak] = useState<boolean>(true);
-  const [manDok, setManDok] = useState({
-    siAsli: true,
-    siCopy: false,
-    doAsli: true,
-    doCopy: false,
-    po: false,
-    btb: false,
-  });
+  const [manTglDibawa, setManTglDibawa] = useState<string>(ymd);
 
   const existingIds = useMemo(() => {
     const s = new Set<string>();
     invoices.forEach((i) => {
       s.add(i.noFaktur.trim().toUpperCase());
-      s.add(sanitizeInvoiceId(i.noFaktur).toUpperCase());
     });
     return s;
   }, [invoices]);
@@ -118,7 +87,6 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     );
   };
 
-  // Auto-parse TSV / CSV
   const parsedRows: ParsedRow[] = useMemo(() => {
     if (!rawPaste.trim()) return [];
     const lines = rawPaste
@@ -130,7 +98,6 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     const results: ParsedRow[] = [];
 
     for (const line of lines) {
-      // Abaikan baris header jika ada kata "No Faktur" atau "Pelanggan"
       if (/no\.?\s*faktur|nama\s*pelanggan/i.test(line)) continue;
 
       const cols = line.includes('\t')
@@ -144,26 +111,24 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
       let asalLokasi: AsalLokasi = defaultAsal;
 
       if (cols.length >= 4) {
-        // Deteksi cerdas kolom Tanggal | No Faktur | Nama Pelanggan | Nominal | [Asal]
         const col0IsDate = /\d{1,4}[\/\-]\d{1,2}[\/\-]\d{1,4}/.test(cols[0]);
         if (col0IsDate) {
-          tglFaktur = normalisasiTanggalInput(cols[0], ymd);
+          tglFaktur = parseSheetDate(cols[0], ymd);
           noFaktur = cols[1].replace(/\s+/g, '');
           namaPelanggan = cols[2];
-          nominal = bersihkanNominal(cols[3]);
+          nominal = parseSheetNumber(cols[3]);
           if (cols[4] && /gw/i.test(cols[4])) asalLokasi = 'GW';
           else if (cols[4] && /sentul/i.test(cols[4])) asalLokasi = 'Sentul';
         } else {
-          // Format alternatif: No Faktur | Tanggal | Nama Pelanggan | Nominal
           noFaktur = cols[0].replace(/\s+/g, '');
-          tglFaktur = normalisasiTanggalInput(cols[1], ymd);
+          tglFaktur = parseSheetDate(cols[1], ymd);
           namaPelanggan = cols[2];
-          nominal = bersihkanNominal(cols[3]);
+          nominal = parseSheetNumber(cols[3]);
         }
       } else if (cols.length === 3) {
         noFaktur = cols[0].replace(/\s+/g, '');
         namaPelanggan = cols[1];
-        nominal = bersihkanNominal(cols[2]);
+        nominal = parseSheetNumber(cols[2]);
       } else {
         continue;
       }
@@ -196,7 +161,6 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
         tipeKegiatan,
         isDuplicateInDb,
         isDuplicateInPaste,
-        verifikasiPajak: true,
       });
     }
 
@@ -211,40 +175,35 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
   const handleImportValidRows = () => {
     if (validRows.length === 0) return;
     const nowIso = new Date().toISOString();
-    const records: InvoiceRecord[] = validRows.map((r) => {
+    const records: InvoiceRecord[] = validRows.map((r, idx) => {
       const cust = r.matchedCustomer;
-      const cleanId = sanitizeInvoiceId(r.noFaktur);
+      const cleanId = `${sanitizeInvoiceId(r.noFaktur)}_${Date.now()}_${idx}`;
       return {
         id: cleanId,
+        sheetName: activeSheetName,
         noFaktur: r.noFaktur,
         tglFaktur: r.tglFaktur,
         namaPelanggan: r.namaPelanggan,
         customerId: cust?.id,
         nominal: r.nominal,
         asalLokasi: r.asalLokasi,
-        verifikasiPajak: r.verifikasiPajak,
+        verifikasiPajak: true,
         cekDokumen: {
-          siAsli: cust ? cust.wajibDokumen.siAsli : true,
-          siCopy: cust ? cust.wajibDokumen.siCopy : false,
-          doAsli: cust ? cust.wajibDokumen.doAsli : true,
-          doCopy: cust ? cust.wajibDokumen.doCopy : false,
-          po: cust ? cust.wajibDokumen.po : false,
-          btb: cust ? cust.wajibDokumen.btb : false,
+          siAsli: true,
+          siCopy: false,
+          doAsli: true,
+          doCopy: false,
+          po: false,
+          btb: false,
         },
         kolektor: r.kolektor,
         tipeKegiatan: r.tipeKegiatan,
+        tanggalDibawa: ymd,
         status: r.tipeKegiatan === 'Tukar Faktur Online' ? 'Proses Online' : 'Siap Jalan',
-        onlineChecklist:
-          r.tipeKegiatan === 'Tukar Faktur Online'
-            ? { pdfInvoice: true, fakturPajak: true, btbPo: false }
-            : undefined,
         timeline: [
           {
             timestamp: nowIso,
-            aksi: `Diterima dari ${r.asalLokasi} (Smart Paste Intake)`,
-            catatan: cust
-              ? `Auto-match Master: ${cust.noPelanggan} · Kolektor ${r.kolektor}`
-              : 'Pelanggan baru / belum terdaftar di Master',
+            aksi: `Ditambahkan ke Tab "${activeSheetName}" via Smart Paste`,
           },
         ],
       };
@@ -252,11 +211,9 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
 
     onAddInvoices(records);
     setRawPaste('');
-    setToastMsg(`Berhasil menyimpan ${records.length} faktur baru ke database.`);
-    setTimeout(() => setToastMsg(null), 4000);
+    if (onClose) onClose();
   };
 
-  // Handler saat nama pelanggan manual diketik -> auto-fill dari Master
   const handleManualCustomerChange = (val: string) => {
     setManPelanggan(val);
     const matched = findCustomerMatch(val);
@@ -269,14 +226,6 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
           ? 'Antar Faktur Lunas'
           : 'Tukar Faktur'
       );
-      setManDok({
-        siAsli: matched.wajibDokumen.siAsli,
-        siCopy: matched.wajibDokumen.siCopy,
-        doAsli: matched.wajibDokumen.doAsli,
-        doCopy: matched.wajibDokumen.doCopy,
-        po: matched.wajibDokumen.po,
-        btb: matched.wajibDokumen.btb,
-      });
     }
   };
 
@@ -290,31 +239,35 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     if (!manNoFaktur.trim() || !manPelanggan.trim() || manualIsDuplicate) return;
 
     const matched = findCustomerMatch(manPelanggan);
-    const cleanId = sanitizeInvoiceId(manNoFaktur.trim());
-    const nominalNum = bersihkanNominal(manNominal);
+    const cleanId = `${sanitizeInvoiceId(manNoFaktur.trim())}_${Date.now()}`;
+    const nominalNum = parseSheetNumber(manNominal);
 
     const newRecord: InvoiceRecord = {
       id: cleanId,
+      sheetName: activeSheetName,
       noFaktur: manNoFaktur.trim(),
       tglFaktur: manTgl,
       namaPelanggan: matched ? matched.namaPelanggan : manPelanggan.toUpperCase().trim(),
       customerId: matched?.id,
       nominal: nominalNum,
       asalLokasi: manAsal,
-      verifikasiPajak: manPajak,
-      cekDokumen: { ...manDok },
+      verifikasiPajak: true,
+      cekDokumen: {
+        siAsli: true,
+        siCopy: false,
+        doAsli: true,
+        doCopy: false,
+        po: false,
+        btb: false,
+      },
       kolektor: manKolektor,
       tipeKegiatan: manKegiatan,
+      tanggalDibawa: manTglDibawa,
       status: manKegiatan === 'Tukar Faktur Online' ? 'Proses Online' : 'Siap Jalan',
-      onlineChecklist:
-        manKegiatan === 'Tukar Faktur Online'
-          ? { pdfInvoice: true, fakturPajak: manPajak, btbPo: manDok.btb || manDok.po }
-          : undefined,
       timeline: [
         {
           timestamp: new Date().toISOString(),
-          aksi: `Input Manual Faktur (${manAsal})`,
-          catatan: `Kolektor: ${manKolektor} · ${manKegiatan}`,
+          aksi: `Ditambahkan ke Tab "${activeSheetName}" via Input Manual`,
         },
       ],
     };
@@ -322,95 +275,91 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     onAddInvoices([newRecord]);
     setManNoFaktur('');
     setManNominal('');
-    setToastMsg(`Faktur #${newRecord.noFaktur} berhasil ditambahkan.`);
-    setTimeout(() => setToastMsg(null), 4000);
+    if (onClose) onClose();
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Segmented Switch */}
-      <div className="bg-white p-4 border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            Intake Faktur Kiriman Sentul & GW
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Auto-match Master Pelanggan, pengisian jadwal & kolektor otomatis, serta proteksi anti-duplikat nomor faktur
+          <h2 className="text-base font-bold text-slate-900">
+            + Tambah / Paste Faktur ke Tab &quot;{activeSheetName}&quot;
+          </h2>
+          <p className="text-xs text-slate-500">
+            Otomatis dikirim ke Google Sheets (<code className="font-mono">appendRows</code>) &amp; disimpan lokal
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-          <button
-            onClick={() => setActiveTab('paste')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-              activeTab === 'paste'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ClipboardPaste className="w-3.5 h-3.5" />
-            Tab 1: Smart Paste Spreadsheet
-          </button>
-          <button
-            onClick={() => setActiveTab('manual')}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-              activeTab === 'manual'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            Tab 2: Input Manual Cepat
-          </button>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setActiveTab('paste')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+                activeTab === 'paste'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              Paste dari Excel / Sheets
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('manual')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+                activeTab === 'manual'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              Input Manual Satuan
+            </button>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {toastMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-semibold text-emerald-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          {toastMsg}
-        </div>
-      )}
-
       {activeTab === 'paste' ? (
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Tempel Baris dari Google Sheets / Excel (SENTUL / GW)
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Format kolom yang didukung: <span className="font-mono">Tanggal | No Faktur | Nama Pelanggan | Nominal | [Sentul/GW]</span>
-              </p>
-            </div>
-
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono text-slate-600">
+              Format: Tanggal | No Faktur | Nama Pelanggan | Nominal | [Sentul/GW]
+            </span>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1 text-xs">
-                <span className="text-slate-600 font-medium">Default Asal:</span>
-                <select
-                  value={defaultAsal}
-                  onChange={(e) => setDefaultAsal(e.target.value as AsalLokasi)}
-                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-md font-semibold text-slate-900"
-                >
-                  <option value="Sentul">Sentul</option>
-                  <option value="GW">GW</option>
-                </select>
-              </div>
+              <select
+                value={defaultAsal}
+                onChange={(e) => setDefaultAsal(e.target.value as AsalLokasi)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-md font-semibold"
+              >
+                <option value="Sentul">Asal: Sentul</option>
+                <option value="GW">Asal: GW</option>
+              </select>
 
               <button
                 type="button"
                 onClick={() => setRawPaste(SAMPLE_PASTE_TSV)}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors flex items-center gap-1 whitespace-nowrap"
+                className="px-3 py-1.5 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md flex items-center gap-1"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Muat Contoh Paste (1 Duplikat + 3 Baru)
+                Contoh Paste
               </button>
 
               {rawPaste && (
                 <button
                   type="button"
                   onClick={() => setRawPaste('')}
-                  className="px-2.5 py-1.5 text-xs text-rose-700 hover:bg-rose-50 rounded-md transition-colors flex items-center gap-1"
+                  className="px-2.5 py-1.5 text-rose-700 hover:bg-rose-50 rounded-md flex items-center gap-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Bersihkan
@@ -420,47 +369,45 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
           </div>
 
           <textarea
-            rows={6}
+            rows={5}
             value={rawPaste}
             onChange={(e) => setRawPaste(e.target.value)}
-            placeholder="Salin (Ctrl+C) baris dari spreadsheet kiriman Sentul/GW lalu tempel (Ctrl+V) di sini..."
-            className="w-full p-3.5 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white"
+            placeholder="Tempel (Ctrl+V) baris dari spreadsheet Sentul / GW di sini..."
+            className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white"
           />
 
-          {/* Tabel Preview Hasil Parse */}
           {parsedRows.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-slate-600">
-                  Terdeteksi <span className="font-bold text-slate-900">{parsedRows.length}</span> baris ·{' '}
-                  <span className="font-bold text-emerald-700">{validRows.length} Siap Masuk</span> ·{' '}
-                  <span className="font-bold text-rose-700">
-                    {parsedRows.length - validRows.length} Duplikat Dilewati
-                  </span>
+                  Terbaca <strong className="text-slate-900">{parsedRows.length}</strong> baris ·{' '}
+                  <strong className="text-emerald-700">{validRows.length} Siap Tambah</strong> ·{' '}
+                  <strong className="text-rose-700">
+                    {parsedRows.length - validRows.length} Duplikat
+                  </strong>
                 </div>
 
                 <button
                   type="button"
                   onClick={handleImportValidRows}
                   disabled={validRows.length === 0}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 transition-colors flex items-center gap-1.5 self-start sm:self-auto"
+                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
-                  Simpan {validRows.length} Faktur Valid ke Database
+                  Tambahkan {validRows.length} Baris ke Tab &quot;{activeSheetName}&quot;
                 </button>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-60">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-3">Status Validasi</th>
-                      <th className="py-2.5 px-3">Tgl Faktur</th>
-                      <th className="py-2.5 px-3">No. Faktur</th>
-                      <th className="py-2.5 px-3">Nama Pelanggan (Auto-Match)</th>
-                      <th className="py-2.5 px-3 text-right">Nominal</th>
-                      <th className="py-2.5 px-3">Asal</th>
-                      <th className="py-2.5 px-3">Kolektor & Metode</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">Tgl Faktur</th>
+                      <th className="py-2 px-3">No. Faktur</th>
+                      <th className="py-2 px-3">Pelanggan</th>
+                      <th className="py-2 px-3 text-right">Nominal</th>
+                      <th className="py-2 px-3">Kolektor</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-xs">
@@ -469,45 +416,28 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                       return (
                         <tr
                           key={idx}
-                          className={isDup ? 'bg-rose-50/80 text-rose-900' : 'bg-white'}
+                          className={isDup ? 'bg-rose-50 text-rose-900' : 'bg-white'}
                         >
-                          <td className="py-2.5 px-3 whitespace-nowrap">
+                          <td className="py-2 px-3 whitespace-nowrap">
                             {isDup ? (
                               <span className="inline-flex items-center gap-1 font-bold text-rose-700">
                                 <AlertOctagon className="w-3.5 h-3.5" />
-                                DUPLIKAT — DILEWATI
+                                DUPLIKAT
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                SIAP IMPORT
+                                SIAP
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 font-mono tabular-nums">{row.tglFaktur}</td>
-                          <td className="py-2.5 px-3 font-mono font-bold tabular-nums">
-                            {row.noFaktur}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-semibold">{row.namaPelanggan}</div>
-                            {row.matchedCustomer ? (
-                              <div className="text-[11px] text-emerald-700">
-                                Match Master: {row.matchedCustomer.noPelanggan} · {row.matchedCustomer.defaultSyarat} · Kwitansi {row.matchedCustomer.aturanKwitansi}
-                              </div>
-                            ) : (
-                              <div className="text-[11px] text-amber-700">
-                                Belum ada di Master (Menggunakan aturan default)
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
+                          <td className="py-2 px-3 font-mono">{row.tglFaktur}</td>
+                          <td className="py-2 px-3 font-mono font-bold">{row.noFaktur}</td>
+                          <td className="py-2 px-3 font-semibold">{row.namaPelanggan}</td>
+                          <td className="py-2 px-3 text-right font-mono font-bold">
                             {formatRupiah(row.nominal)}
                           </td>
-                          <td className="py-2.5 px-3">{row.asalLokasi}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="font-semibold">{row.kolektor}</span> ·{' '}
-                            <span className="text-slate-600">{row.tipeKegiatan}</span>
-                          </td>
+                          <td className="py-2 px-3">{row.kolektor}</td>
                         </tr>
                       );
                     })}
@@ -518,115 +448,70 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
           )}
         </div>
       ) : (
-        /* Tab 2: Form Input Manual Cepat */
-        <form
-          onSubmit={handleManualSubmit}
-          className="bg-white border border-slate-200 rounded-lg p-5 space-y-5"
-        >
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              Tambah Faktur Satuan (Autocomplete Master Pelanggan)
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Ketik nama pelanggan untuk otomatis mengisi Kolektor, Tipe Kegiatan, dan Checklist Dokumen Wajib
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <form onSubmit={handleManualSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nomor Faktur *
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Nomor Faktur *</label>
               <input
                 type="text"
                 required
                 value={manNoFaktur}
                 onChange={(e) => setManNoFaktur(e.target.value)}
-                placeholder="Contoh: 12600060499"
-                className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
-                  manualIsDuplicate
-                    ? 'border-rose-400 bg-rose-50 text-rose-900 focus:ring-rose-600'
-                    : 'border-slate-300 bg-white text-slate-900 focus:ring-slate-900'
+                placeholder="12600060499"
+                className={`w-full px-3 py-2 font-mono border rounded-lg ${
+                  manualIsDuplicate ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
                 }`}
               />
-              {manualIsDuplicate && (
-                <p className="text-[11px] font-bold text-rose-600 mt-1">
-                  DUPLIKAT: Nomor faktur ini sudah terdaftar!
-                </p>
-              )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tanggal Faktur *
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Tanggal Faktur *</label>
               <input
                 type="date"
                 required
                 value={manTgl}
                 onChange={(e) => setManTgl(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nama Pelanggan *
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Nama Pelanggan *</label>
               <input
                 type="text"
                 required
-                list="daftar-master-pelanggan"
+                list="master-cust-list"
                 value={manPelanggan}
                 onChange={(e) => handleManualCustomerChange(e.target.value)}
-                placeholder="Ketik atau pilih dari Master Pelanggan..."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                placeholder="Ketik nama PT..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
               />
-              <datalist id="daftar-master-pelanggan">
+              <datalist id="master-cust-list">
                 {customers.map((c) => (
                   <option key={c.id} value={c.namaPelanggan}>
-                    {c.noPelanggan} — Kolektor: {c.defaultKolektor} ({c.metodeTF})
+                    {c.defaultKolektor} — {c.metodeTF}
                   </option>
                 ))}
               </datalist>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nominal Faktur (Rp) *
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Nominal (Rp)</label>
               <input
                 type="text"
-                required
                 value={manNominal}
                 onChange={(e) => setManNominal(e.target.value)}
-                placeholder="Contoh: 857100 atau 10.500.000"
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
+                placeholder="857.100 (Bisa 0 dulu)"
+                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Lokasi Asal
-              </label>
-              <select
-                value={manAsal}
-                onChange={(e) => setManAsal(e.target.value as AsalLokasi)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="Sentul">Sentul</option>
-                <option value="GW">GW</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Kolektor Penanggung Jawab
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Kolektor</label>
               <select
                 value={manKolektor}
                 onChange={(e) => setManKolektor(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 {collectors.map((k) => (
                   <option key={k} value={k}>
@@ -637,13 +522,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tipe Kegiatan
-              </label>
+              <label className="block font-semibold text-slate-700 mb-1">Kegiatan</label>
               <select
                 value={manKegiatan}
                 onChange={(e) => setManKegiatan(e.target.value as TipeKegiatan)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="Tukar Faktur">Tukar Faktur</option>
                 <option value="Tukar Faktur Online">Tukar Faktur Online</option>
@@ -651,54 +534,25 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 <option value="Antar Faktur Lunas">Antar Faktur Lunas</option>
               </select>
             </div>
-          </div>
 
-          {/* Checklist Verifikasi Fisik & Pajak */}
-          <div className="pt-2 border-t border-slate-200">
-            <div className="text-xs font-semibold text-slate-700 mb-2.5">
-              Checklist Verifikasi Fisik & Pajak
-            </div>
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="inline-flex items-center gap-2 font-semibold text-emerald-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={manPajak}
-                  onChange={(e) => setManPajak(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                Verifikasi Pajak OK (E-Faktur)
-              </label>
-              {[
-                { key: 'siAsli', label: 'SI Asli' },
-                { key: 'siCopy', label: 'SI Copy' },
-                { key: 'doAsli', label: 'DO Asli' },
-                { key: 'doCopy', label: 'DO Copy' },
-                { key: 'po', label: 'PO' },
-                { key: 'btb', label: 'BTB' },
-              ].map((item) => (
-                <label key={item.key} className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={manDok[item.key as keyof typeof manDok]}
-                    onChange={(e) =>
-                      setManDok((prev) => ({ ...prev, [item.key]: e.target.checked }))
-                    }
-                    className="rounded border-slate-300"
-                  />
-                  {item.label}
-                </label>
-              ))}
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Tanggal Dibawa</label>
+              <input
+                type="date"
+                value={manTglDibawa}
+                onChange={(e) => setManTglDibawa(e.target.value)}
+                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+              />
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex justify-end pt-2 border-t border-slate-200">
             <button
               type="submit"
               disabled={manualIsDuplicate || !manNoFaktur.trim()}
-              className="px-5 py-2.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 transition-colors flex items-center gap-1.5"
+              className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40"
             >
-              <PlusCircle className="w-4 h-4" />
-              Simpan Faktur Baru
+              Simpan &amp; Append ke Sheets
             </button>
           </div>
         </form>

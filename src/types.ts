@@ -19,19 +19,19 @@ export type StatusFaktur =
 
 export interface CustomerMaster {
   id: string;
-  noPelanggan: string;        // dari sheet DB (misal: C-001)
-  namaPelanggan: string;      // kunci pencocokan (normalized uppercase trim)
+  noPelanggan: string;
+  namaPelanggan: string;
   telepon?: string;
   namaKontak?: string;
   penjual?: string;
-  defaultSyarat: string;      // misal: "Net 30", "Net 14", "C.O.D"
-  topHari: number;            // hasil parsing otomatis dari defaultSyarat (Net 30 -> 30, COD -> 0)
-  jenisPajak: string;         // "S" (Standar 11%), "D" (Sederhana), dll.
-  defaultKolektor: string;    // dari sheet JADWAL TUKAR FAKTUR
+  defaultSyarat: string;
+  topHari: number;
+  jenisPajak: string;
+  defaultKolektor: string;
   metodeTF: MetodeTF;
-  hariTF: string[];           // misal: ["Senin", "Selasa", "Rabu", "Kamis", "Jumat"]
-  mingguTF?: number[];        // opsional: [2, 4] untuk "minggu 2 & 4", kosong = setiap minggu
-  jamTF?: string;             // misal: "09:00 - 15:00"
+  hariTF: string[];
+  mingguTF?: number[];
+  jamTF?: string;
   aturanKwitansi: AturanKwitansi;
   wajibDokumen: {
     siAsli: boolean;
@@ -49,8 +49,8 @@ export interface CustomerMaster {
 }
 
 export interface TimelineEvent {
-  timestamp: string;          // ISO date
-  aksi: string;               // misal: "Diterima dari Sentul", "Dibawa Kolektor Ackhif"
+  timestamp: string;
+  aksi: string;
   catatan?: string;
 }
 
@@ -61,13 +61,15 @@ export interface OnlineChecklist {
 }
 
 export interface InvoiceRecord {
-  id: string;                 // sama dengan noFaktur (unik, anti-duplikat)
-  noFaktur: string;           // contoh: "12600060477"
+  id: string;
+  rowIndex?: number;          // nomor baris asli di Google Sheets untuk writeBack presisi
+  sheetName?: string;         // nama tab bulan di Google Sheets (misal: "DES 2026")
+  noFaktur: string;
   tglFaktur: string;          // YYYY-MM-DD
   namaPelanggan: string;
   customerId?: string;
   nominal: number;
-  asalLokasi: AsalLokasi;     // "Sentul" | "GW"
+  asalLokasi: AsalLokasi;
   rute?: string;
   verifikasiPajak: boolean;
   cekDokumen: {
@@ -80,46 +82,38 @@ export interface InvoiceRecord {
   };
   kolektor: string;
   tipeKegiatan: TipeKegiatan;
-  tanggalDibawa?: string;     // YYYY-MM-DD
+  tanggalDibawa?: string;
   status: StatusFaktur;
-  noKwitansi?: string;        // otomatis terisi saat dicetak: KW/DEE/26/12/001
-  noTandaTerima?: string;     // otomatis terisi saat dicetak: TT/DEE/26/12/001
-  tanggalBerhasilTF?: string; // YYYY-MM-DD
-  tanggalJatuhTempo?: string; // otomatis = tanggalBerhasilTF + topHari
+  noKwitansi?: string;
+  noTandaTerima?: string;
+  tanggalBerhasilTF?: string;
+  tanggalJatuhTempo?: string;
   alasanPending?: string;
-  tanggalMulaiPending?: string; // untuk hitung Aging Alert hari kerja
+  tanggalMulaiPending?: string;
   nomorBoxArsip?: string;
   catatan?: string;
   timeline: TimelineEvent[];
-  ownerUid?: string;
   onlineChecklist?: OnlineChecklist;
 }
 
 export interface AppSettings {
-  namaPerusahaan: string;     // "PT. DAGSAP ENDURA EATORE"
-  telahTerimaDari: string;    // "Accounting PT. Dagsap Endura Eatore"
-  emailFooterTT: string;      // "aslamramadhan08@gmail.com"
-  kotaKwitansi: string;       // "Depok" atau "Jakarta"
-  penandatanganKwitansi: string; // "Accounting / AR"
-  daftarKolektor: string[];   // 7 kolektor default
-  prefixKwitansi: string;     // "KW/DEE"
+  namaPerusahaan: string;
+  telahTerimaDari: string;
+  emailFooterTT: string;
+  kotaKwitansi: string;
+  penandatanganKwitansi: string;
+  daftarKolektor: string[];
+  prefixKwitansi: string;
   counterKwitansi: number;
   counterTT: number;
-  logoBase64?: string;        // opsional upload logo PNG PT. Dagsap untuk PDF & Browser Print
+  logoBase64?: string;
   printerKalibrasi: {
     ukuranKertas: 'PRS_5_5' | 'FULL_11' | 'A4';
-    offsetAtasMm: number;     // default 0 (bisa -15 s/d +15 mm untuk kalibrasi LX-300+II)
-    offsetKiriMm: number;     // default 0 (bisa -15 s/d +15 mm)
-    tampilkanLogoDotMatrix: boolean; // default false agar hemat pita & cepat
+    offsetAtasMm: number;
+    offsetKiriMm: number;
+    tampilkanLogoDotMatrix: boolean;
     modeCondensed80Col: boolean;
   };
 }
 
-export type ActiveModule =
-  | 'dashboard'
-  | 'intake'
-  | 'dispatch'
-  | 'generator'
-  | 'online'
-  | 'master'
-  | 'settings';
+export type ActiveTopTab = 'faktur' | 'cetak' | 'pengaturan';

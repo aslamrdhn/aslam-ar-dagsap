@@ -11,7 +11,6 @@
   }
 }
 
-/* Dot matrix preview & print precision styling */
 .dot-matrix-sheet {
   font-family: 'Courier New', Courier, monospace;
   color: #000000;
@@ -34,23 +33,33 @@
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    width: 100% !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
+  /* Sembunyikan seluruh UI aplikasi, navigasi, modal backdrop, dan tombol saat cetak */
+  header,
+  nav,
+  aside,
+  footer,
+  button,
   .no-print {
     display: none !important;
   }
 
+  /* Hanya tampilkan lembar dokumen cetak */
   .print-only-root {
     display: block !important;
+    position: static !important;
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .print-page-break {
-    page-break-after: always;
-    break-after: page;
+    page-break-after: always !important;
+    break-after: page !important;
   }
 }

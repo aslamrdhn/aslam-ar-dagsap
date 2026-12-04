@@ -1,140 +1,65 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  LayoutDashboard,
-  ClipboardPaste,
-  Truck,
+  FileSpreadsheet,
   Printer,
-  Globe,
-  Database,
   Settings,
-  Search,
-  RotateCcw,
-  HardDrive,
-  Cloud,
-  X,
-  ArrowRight,
+  CheckCircle2,
+  AlertCircle,
+  Info,
+  Link2,
   AlertTriangle,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import {
-  ActiveModule,
-  AppSettings,
-  CustomerMaster,
   InvoiceRecord,
+  CustomerMaster,
+  AppSettings,
+  ActiveTopTab,
 } from './types';
 import {
-  DEFAULT_SETTINGS,
   DEMO_CUSTOMERS,
   generateDemoInvoices,
+  DEFAULT_SETTINGS,
 } from './demoData';
 import {
-  formatRupiah,
-  formatTanggalIndo,
-  hitungUmurHariKerja,
-} from './utils/terbilang';
-import {
-  fetchCustomersFromFirestoreIfNewer,
-  fetchInvoicesFromFirestore,
-  getStoredMode,
-  saveInvoicesBatchToFirestore,
-  saveInvoiceToFirestore,
-  setStoredMode,
-  subscribeAuth,
-  syncCustomersToFirestoreChunks,
-  testConnection,
-} from './firebaseService';
-import { DashboardModule } from './components/DashboardModule';
-import { IntakeModule } from './components/IntakeModule';
-import { DispatchModule } from './components/DispatchModule';
+  getSheetsConfig,
+  fetchSheetTabList,
+  fetchSheetInvoices,
+  fetchSheetMasterCustomers,
+  writeBackToSheets,
+  appendRowsToSheets,
+  SheetWriteBackUpdate,
+} from './services/sheetsBridge';
+import { DataFakturModule } from './components/DataFakturModule';
 import { GeneratorModule } from './components/GeneratorModule';
-import { OnlineTFModule } from './components/OnlineTFModule';
-import { MasterCustomerModule } from './components/MasterCustomerModule';
-import { SettingsModule } from './components/SettingsModule';
-import { InvoiceDetailDrawer } from './components/InvoiceDetailDrawer';
+import { MasterSettingsModule } from './components/MasterSettingsModule';
 
-const LS_INVOICES_KEY = 'dee_ar_invoices_v1';
-const LS_CUSTOMERS_KEY = 'dee_ar_customers_v1';
-const LS_SETTINGS_KEY = 'dee_ar_settings_v1';
+const LS_INVOICES_KEY = 'ar_ops_dee_invoices_v3';
+const LS_CUSTOMERS_KEY = 'ar_ops_dee_customers_v3';
+const LS_SETTINGS_KEY = 'ar_ops_dee_settings_v3';
+const LS_SHEET_TABS_KEY = 'ar_ops_dee_sheet_tabs_v3';
+const LS_ACTIVE_SHEET_TAB_KEY = 'ar_ops_dee_active_tab_v3';
 
-interface ErrorBoundaryState {
-  hasError: boolean;
-  errorMessage: string;
+interface ToastState {
+  id: number;
+  message: string;
+  type: 'success' | 'error' | 'info';
 }
 
-class AppErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
-  constructor(props: { children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false, errorMessage: '' };
-  }
+export function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTopTab>('faktur');
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, errorMessage: error.message || String(error) };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="bg-white border border-rose-200 rounded-lg max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
-              <AlertTriangle className="w-5 h-5" />
-              Terjadi Gangguan Sistem / Akses Database
-            </div>
-            <pre className="p-3 bg-slate-900 text-rose-300 font-mono text-xs rounded overflow-x-auto">
-              {this.state.errorMessage}
-            </pre>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setStoredMode('local');
-                  window.location.reload();
-                }}
-                className="px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg"
-              >
-                Kembali ke Mode Demo Lokal & Muat Ulang
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-export default function App() {
-  return (
-    <AppErrorBoundary>
-      <ArOpsHubWorkspace />
-    </AppErrorBoundary>
-  );
-}
-
-function ArOpsHubWorkspace() {
-  const [activeModule, setActiveModule] = useState<ActiveModule>('dashboard');
-  const [storageMode, setStorageMode] = useState<'local' | 'firebase'>(() =>
-    getStoredMode()
-  );
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
-
-  // State Data Utama dengan Auto-Fallback ke Pre-Loaded Demo Data
-  const [settings, setSettings] = useState<AppSettings>(() => {
+  // LocalStorage-backed state (instant, non-blocking)
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => {
     try {
-      const raw = localStorage.getItem(LS_SETTINGS_KEY);
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const raw = localStorage.getItem(LS_INVOICES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     } catch {
-      // ignore
+      // fallback
     }
-    return DEFAULT_SETTINGS;
+    return generateDemoInvoices();
   });
 
   const [customers, setCustomers] = useState<CustomerMaster[]>(() => {
@@ -145,14 +70,27 @@ function ArOpsHubWorkspace() {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
-      // ignore
+      // fallback
     }
     return DEMO_CUSTOMERS;
   });
 
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => {
+  const [settings, setSettings] = useState<AppSettings>(() => {
     try {
-      const raw = localStorage.getItem(LS_INVOICES_KEY);
+      const raw = localStorage.getItem(LS_SETTINGS_KEY);
+      if (raw) {
+        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      }
+    } catch {
+      // fallback
+    }
+    return DEFAULT_SETTINGS;
+  });
+
+  // Google Sheets Tabs state
+  const [sheetTabs, setSheetTabs] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(LS_SHEET_TABS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -160,592 +98,490 @@ function ArOpsHubWorkspace() {
     } catch {
       // ignore
     }
-    return generateDemoInvoices();
+    return ['DES 2026', 'NOV 2026', 'OKT 2026'];
   });
 
-  const [selectedInvoiceForDrawer, setSelectedInvoiceForDrawer] =
-    useState<InvoiceRecord | null>(null);
-  const [preselectedPrintIds, setPreselectedPrintIds] = useState<string[]>([]);
+  const [activeSheetTab, setActiveSheetTab] = useState<string>(() => {
+    return localStorage.getItem(LS_ACTIVE_SHEET_TAB_KEY) || 'DES 2026';
+  });
 
-  // Global Quick Search (Ctrl+K atau /)
-  const [quickSearchQuery, setQuickSearchQuery] = useState<string>('');
-  const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [isLoadingSheets, setIsLoadingSheets] = useState(false);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
+    const cfg = getSheetsConfig();
+    return !cfg.webAppUrl;
+  });
 
-  // Persistensi otomatis ke localStorage setiap ada perubahan
+  // Selected invoices for Print & Actions
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>(() =>
+    invoices.slice(0, 2).map((i) => i.id)
+  );
+
+  // Toast notifications
+  const [toasts, setToasts] = useState<ToastState[]>([]);
+
+  const showToast = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setToasts((prev) => [...prev, { id, message, type }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
+
+  // Persist to localStorage automatically
   useEffect(() => {
     try {
-      localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(settings));
+      localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(invoices));
     } catch (e) {
-      console.warn('Gagal menyimpan pengaturan ke localStorage:', e);
+      console.error('Gagal menyimpan faktur ke localStorage:', e);
     }
-  }, [settings]);
+  }, [invoices]);
 
   useEffect(() => {
     try {
       localStorage.setItem(LS_CUSTOMERS_KEY, JSON.stringify(customers));
     } catch (e) {
-      console.warn('Gagal menyimpan master pelanggan ke localStorage:', e);
+      console.error('Gagal menyimpan master pelanggan ke localStorage:', e);
     }
   }, [customers]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(invoices));
+      localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(settings));
     } catch (e) {
-      console.warn('Gagal menyimpan faktur ke localStorage:', e);
+      console.error('Gagal menyimpan pengaturan ke localStorage:', e);
     }
-  }, [invoices]);
+  }, [settings]);
 
-  // Startup Firestore testConnection & Auth Listener
   useEffect(() => {
-    testConnection().catch(() => {});
-    const unsub = subscribeAuth((u) => {
-      setCurrentUser(u);
-    });
-    return () => unsub();
-  }, []);
+    try {
+      localStorage.setItem(LS_SHEET_TABS_KEY, JSON.stringify(sheetTabs));
+    } catch {
+      // ignore
+    }
+  }, [sheetTabs]);
 
-  // Jika Mode Firebase aktif dan user sudah login, cek versi chunk Master Pelanggan (1 read) & tarik faktur
   useEffect(() => {
-    if (storageMode !== 'firebase' || !currentUser) return;
-    let cancelled = false;
+    try {
+      localStorage.setItem(LS_ACTIVE_SHEET_TAB_KEY, activeSheetTab);
+    } catch {
+      // ignore
+    }
+  }, [activeSheetTab]);
 
-    async function syncFromCloud() {
+  // Pull tab data from Google Sheets
+  const loadTabFromGoogleSheets = useCallback(
+    async (targetTab?: string, silentOnDemoFallback = false) => {
+      const cfg = getSheetsConfig();
+      if (!cfg.webAppUrl.trim()) {
+        setIsDemoMode(true);
+        return;
+      }
+
+      setIsLoadingSheets(true);
       try {
-        const metaCheck = await fetchCustomersFromFirestoreIfNewer();
-        if (!cancelled && metaCheck.updated && metaCheck.customers && metaCheck.customers.length > 0) {
-          setCustomers(metaCheck.customers);
+        let currentTab = targetTab || activeSheetTab;
+        if (!targetTab) {
+          const tabs = await fetchSheetTabList();
+          if (tabs.length > 0) {
+            setSheetTabs(tabs);
+            currentTab = tabs[0];
+            setActiveSheetTab(currentTab);
+          }
         }
-        if (!cancelled && metaCheck.settings) {
-          setSettings((prev) => ({ ...prev, ...metaCheck.settings }));
+
+        const fetchedInvoices = await fetchSheetInvoices(currentTab);
+        if (fetchedInvoices.length > 0) {
+          setInvoices(fetchedInvoices);
         }
-        const remoteInvoices = await fetchInvoicesFromFirestore();
-        if (!cancelled && remoteInvoices.length > 0) {
-          setInvoices(remoteInvoices);
+        setIsDemoMode(false);
+
+        const fetchedMaster = await fetchSheetMasterCustomers().catch(() => []);
+        if (fetchedMaster && fetchedMaster.length > 0) {
+          setCustomers(fetchedMaster);
+        }
+
+        if (!silentOnDemoFallback) {
+          showToast(
+            `Berhasil menarik ${fetchedInvoices.length} faktur dari tab "${currentTab}"`,
+            'success'
+          );
         }
       } catch (err) {
-        console.warn('Sinkronisasi awal Firestore dilewati (menggunakan cache lokal):', err);
+        const msg = err instanceof Error ? err.message : String(err);
+        setIsDemoMode(true);
+        if (!silentOnDemoFallback) {
+          showToast(
+            `Mode Demo Aktif (${msg.slice(0, 110)})`,
+            'info'
+          );
+        }
+      } finally {
+        setIsLoadingSheets(false);
       }
-    }
+    },
+    [activeSheetTab, showToast]
+  );
 
-    syncFromCloud();
-    return () => {
-      cancelled = true;
-    };
-  }, [storageMode, currentUser]);
-
-  // Shortcut Keyboard Ctrl+K atau / untuk Global Quick Search
+  // Attempt initial sync on mount (silent fallback to Demo Mode if Apps Script isn't authorized yet)
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      const isInputActive = tag === 'input' || tag === 'textarea' || tag === 'select';
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        setIsSearchFocused(true);
-      } else if (e.key === '/' && !isInputActive) {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        setIsSearchFocused(true);
-      } else if (e.key === 'Escape') {
-        setIsSearchFocused(false);
-        setQuickSearchQuery('');
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    const cfg = getSheetsConfig();
+    if (cfg.webAppUrl) {
+      loadTabFromGoogleSheets(undefined, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Pencarian 1 Detik: 5 digit terakhir noFaktur, nomor utuh, noKwitansi, noTandaTerima, atau namaPelanggan
-  const quickSearchResults = useMemo(() => {
-    const q = quickSearchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return invoices
-      .filter((inv) => {
-        const last5 = inv.noFaktur.slice(-5).toLowerCase();
-        return (
-          last5.includes(q) ||
-          inv.noFaktur.toLowerCase().includes(q) ||
-          inv.namaPelanggan.toLowerCase().includes(q) ||
-          (inv.noKwitansi || '').toLowerCase().includes(q) ||
-          (inv.noTandaTerima || '').toLowerCase().includes(q)
+  const handleSelectSheetTab = async (tabName: string) => {
+    setActiveSheetTab(tabName);
+    const cfg = getSheetsConfig();
+    if (cfg.webAppUrl && !isDemoMode) {
+      await loadTabFromGoogleSheets(tabName, false);
+    } else {
+      showToast(`Tab aktif diubah ke "${tabName}" (Mode Demo Lokal)`, 'info');
+    }
+  };
+
+  // Add / Paste invoices + appendRows to Google Sheets if connected
+  const handleAddInvoices = async (newItems: InvoiceRecord[]) => {
+    setInvoices((prev) => [...newItems, ...prev]);
+
+    const cfg = getSheetsConfig();
+    if (cfg.webAppUrl && !isDemoMode) {
+      const res = await appendRowsToSheets(activeSheetTab, newItems);
+      if (res.ok) {
+        showToast(res.message, 'success');
+      } else {
+        showToast(
+          `Tersimpan lokal, gagal append ke Sheets: ${res.message}`,
+          'error'
         );
-      })
-      .slice(0, 8);
-  }, [invoices, quickSearchQuery]);
-
-  // Handlers Mutasi Data
-  const handleAddInvoices = async (newRecords: InvoiceRecord[]) => {
-    setInvoices((prev) => [...newRecords, ...prev]);
-    if (storageMode === 'firebase' && currentUser) {
-      try {
-        await saveInvoicesBatchToFirestore(newRecords);
-      } catch (e) {
-        console.error(e);
       }
     }
   };
 
-  const handleUpdateInvoices = async (updatedList: InvoiceRecord[]) => {
-    const mapUpdated = new Map<string, InvoiceRecord>();
-    updatedList.forEach((u) => mapUpdated.set(u.id, u));
+  // Update invoices + writeBack to Google Sheets
+  const handleUpdateInvoicesAndWriteBack = async (
+    updatedList: InvoiceRecord[],
+    sheetUpdates: SheetWriteBackUpdate[]
+  ) => {
+    setInvoices(updatedList);
 
-    setInvoices((prev) =>
-      prev.map((inv) => (mapUpdated.has(inv.id) ? mapUpdated.get(inv.id)! : inv))
+    const cfg = getSheetsConfig();
+    if (cfg.webAppUrl && !isDemoMode && sheetUpdates.length > 0) {
+      const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
+      if (res.ok) {
+        showToast(res.message, 'success');
+      } else {
+        showToast(
+          `Diperbarui di lokal, gagal writeBack Sheets: ${res.message}`,
+          'error'
+        );
+      }
+    }
+  };
+
+  // Commit Print Numbers from Menu 2 + writeBack to Google Sheets
+  const handleCommitPrintNumbersAndWriteBack = async (
+    updatedInvoices: InvoiceRecord[],
+    nextSettings: AppSettings,
+    sheetUpdates: SheetWriteBackUpdate[]
+  ) => {
+    setInvoices(updatedInvoices);
+    setSettings(nextSettings);
+
+    const cfg = getSheetsConfig();
+    if (cfg.webAppUrl && !isDemoMode && sheetUpdates.length > 0) {
+      const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
+      if (res.ok) {
+        showToast(
+          `Nomor Kwitansi & Nominal berhasil disimpan ke Google Sheets (${sheetUpdates.length} baris)`,
+          'success'
+        );
+      } else {
+        showToast(
+          `Nomor Kwitansi dikunci lokal (Gagal simpan ke Sheets: ${res.message})`,
+          'info'
+        );
+      }
+    } else {
+      showToast(
+        `Nomor Kwitansi berhasil dikunci (${sheetUpdates.length} faktur)`,
+        'success'
+      );
+    }
+  };
+
+  // Inline nominal update from Menu 2 Left Panel
+  const handleUpdateNominalInline = async (
+    invoiceId: string,
+    newNominal: number
+  ) => {
+    const target = invoices.find((i) => i.id === invoiceId);
+    if (!target) return;
+
+    const updated = invoices.map((inv) =>
+      inv.id === invoiceId ? { ...inv, nominal: newNominal } : inv
     );
-
-    if (selectedInvoiceForDrawer && mapUpdated.has(selectedInvoiceForDrawer.id)) {
-      setSelectedInvoiceForDrawer(mapUpdated.get(selectedInvoiceForDrawer.id)!);
-    }
-
-    if (storageMode === 'firebase' && currentUser) {
-      for (const u of updatedList) {
-        try {
-          await saveInvoiceToFirestore(u);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    }
+    await handleUpdateInvoicesAndWriteBack(updated, [
+      {
+        rowIndex: target.rowIndex,
+        noFaktur: target.noFaktur,
+        nominal: newNominal,
+      },
+    ]);
+    showToast(`Nominal faktur ${target.noFaktur} diperbarui`, 'success');
   };
 
-  const handleSaveCustomer = (cust: CustomerMaster) => {
-    setCustomers((prev) => {
-      const exists = prev.some((c) => c.id === cust.id);
-      if (exists) {
-        return prev.map((c) => (c.id === cust.id ? cust : c));
-      }
-      return [cust, ...prev];
-    });
-  };
-
-  const handleDeleteCustomer = (id: string) => {
-    setCustomers((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  const handleSendToPrint = (invoiceIds: string[]) => {
-    setPreselectedPrintIds(invoiceIds);
-    setActiveModule('generator');
-  };
-
-  const handleResetDemoData = () => {
-    const freshInvs = generateDemoInvoices();
-    setSettings(DEFAULT_SETTINGS);
+  const handleResetDemo = () => {
+    const demoInvs = generateDemoInvoices();
+    setInvoices(demoInvs);
     setCustomers(DEMO_CUSTOMERS);
-    setInvoices(freshInvs);
-    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+    setSettings(DEFAULT_SETTINGS);
+    setSelectedInvoiceIds(demoInvs.slice(0, 2).map((i) => i.id));
+    localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(demoInvs));
     localStorage.setItem(LS_CUSTOMERS_KEY, JSON.stringify(DEMO_CUSTOMERS));
-    localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(freshInvs));
-  };
-
-  const handleSwitchStorageMode = (mode: 'local' | 'firebase') => {
-    setStorageMode(mode);
-    setStoredMode(mode);
-  };
-
-  const handleSyncChunksToCloud = async () => {
-    setIsSyncingCloud(true);
-    try {
-      await syncCustomersToFirestoreChunks(customers, settings);
-      await saveInvoicesBatchToFirestore(invoices);
-    } finally {
-      setIsSyncingCloud(false);
-    }
-  };
-
-  // Hitung badge di sidebar
-  const pendingAlarmCount = useMemo(
-    () =>
-      invoices.filter(
-        (i) =>
-          i.status === 'Pending' &&
-          hitungUmurHariKerja(i.tanggalMulaiPending || i.tglFaktur) > 3
-      ).length,
-    [invoices]
-  );
-
-  const onlineQueueCount = useMemo(
-    () =>
-      invoices.filter(
-        (i) =>
-          i.tipeKegiatan === 'Tukar Faktur Online' &&
-          i.status !== 'Berhasil TF' &&
-          i.status !== 'Selesai / Arsip'
-      ).length,
-    [invoices]
-  );
-
-  const navItems: {
-    id: ActiveModule;
-    label: string;
-    icon: React.FC<{ className?: string }>;
-    count?: number;
-    alert?: boolean;
-  }[] = [
-    {
-      id: 'dashboard',
-      label: '1. Dashboard & Radar TF',
-      icon: LayoutDashboard,
-      count: pendingAlarmCount > 0 ? pendingAlarmCount : undefined,
-      alert: pendingAlarmCount > 0,
-    },
-    {
-      id: 'intake',
-      label: '2. Intake & Smart Paste',
-      icon: ClipboardPaste,
-    },
-    {
-      id: 'dispatch',
-      label: '3. Dispatch 7 Kolektor',
-      icon: Truck,
-      count: invoices.filter(
-        (i) => i.status === 'Siap Jalan' || i.status === 'Dibawa Kolektor'
-      ).length,
-    },
-    {
-      id: 'generator',
-      label: '4. Cetak TT, Kwitansi & PDF',
-      icon: Printer,
-    },
-    {
-      id: 'online',
-      label: '5. Workspace TF Online',
-      icon: Globe,
-      count: onlineQueueCount > 0 ? onlineQueueCount : undefined,
-    },
-    {
-      id: 'master',
-      label: '6. Master Pelanggan',
-      icon: Database,
-      count: customers.length,
-    },
-    {
-      id: 'settings',
-      label: '7. Pengaturan & Firebase',
-      icon: Settings,
-    },
-  ];
-
-  const drawerCustomer = useMemo(() => {
-    if (!selectedInvoiceForDrawer) return undefined;
-    return customers.find(
-      (c) =>
-        c.id === selectedInvoiceForDrawer.customerId ||
-        c.namaPelanggan.toUpperCase().trim() ===
-          selectedInvoiceForDrawer.namaPelanggan.toUpperCase().trim()
+    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+    showToast(
+      'Data Demo berhasil di-reset ke 20 Faktur & 10 Pelanggan awal',
+      'info'
     );
-  }, [selectedInvoiceForDrawer, customers]);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 text-slate-900">
-      {/* SIDEBAR NAVIGASI (260px Desktop) */}
-      <aside className="w-full lg:w-64 bg-slate-900 text-slate-100 shrink-0 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800 no-print">
-        <div>
-          {/* Brand Header */}
-          <div className="px-5 py-4 border-b border-slate-800">
-            <div className="text-xs font-mono text-emerald-400 font-semibold">
-              PT. DAGSAP ENDURA EATORE
-            </div>
-            <div className="text-base font-bold tracking-tight text-white mt-0.5">
-              AR Ops &amp; Collector Hub
-            </div>
-            <div className="text-[11px] text-slate-400 mt-0.5">
-              Sentul &amp; GW · LX-300+II Edition
-            </div>
-          </div>
-
-          {/* 7 Menu Utama */}
-          <nav className="p-3 space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeModule === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveModule(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors ${
-                    isActive
-                      ? 'bg-white text-slate-900'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 truncate">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </div>
-                  {item.count !== undefined && (
-                    <span
-                      className={`font-mono text-[11px] px-1.5 py-0.5 rounded ${
-                        item.alert
-                          ? 'bg-rose-600 text-white font-bold'
-                          : isActive
-                          ? 'bg-slate-200 text-slate-900'
-                          : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Footer Sidebar: Status Mode & Tombol Reset Cepat */}
-        <div className="p-4 border-t border-slate-800 space-y-2.5 text-xs">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="flex items-center gap-1.5">
-              {storageMode === 'local' ? (
-                <>
-                  <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Mode Demo Lokal</span>
-                </>
-              ) : (
-                <>
-                  <Cloud className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Mode Firebase</span>
-                </>
-              )}
+    <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900">
+      {/* BANNER KUNING TIPIS SAAT MODE DEMO LOKAL */}
+      {isDemoMode && (
+        <div className="bg-amber-100 border-b border-amber-300 px-4 py-1.5 text-xs text-amber-950 flex items-center justify-between no-print">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>
+              <strong>Mode Demo</strong> — Sambungkan Google Sheets di menu{' '}
+              <button
+                onClick={() => setActiveTab('pengaturan')}
+                className="underline font-bold hover:text-blue-700 cursor-pointer"
+              >
+                Pengaturan &amp; Koneksi Sheets
+              </button>
             </span>
-            <button
-              onClick={() => setActiveModule('settings')}
-              className="text-[11px] text-slate-300 hover:text-white underline"
-            >
-              Ubah
-            </button>
           </div>
-
           <button
-            onClick={handleResetDemoData}
-            className="w-full py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md font-medium flex items-center justify-center gap-1.5 transition-colors"
+            onClick={() => setActiveTab('pengaturan')}
+            className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Data Demo Awal
+            Konfigurasi Sheets →
           </button>
         </div>
-      </aside>
+      )}
 
-      {/* MAIN WORKSPACE */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* TOP HEADER: Global Quick Search 1 Detik (5 Digit Terakhir / Ctrl+K) */}
-        <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-6 sticky top-0 z-30 no-print">
-          {/* Breadcrumb / Context */}
-          <div className="hidden md:block text-xs text-slate-500 whitespace-nowrap">
-            Operasional AR <span className="mx-1">/</span>{' '}
-            <strong className="text-slate-900">
-              {navItems.find((n) => n.id === activeModule)?.label}
-            </strong>
-          </div>
-
-          {/* Global Quick Search Bar */}
-          <div className="relative flex-1 max-w-xl">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={quickSearchQuery}
-                onFocus={() => setIsSearchFocused(true)}
-                onChange={(e) => {
-                  setQuickSearchQuery(e.target.value);
-                  setIsSearchFocused(true);
-                }}
-                placeholder="Pencarian 1 Detik (Ketik 5 digit terakhir misal 60477, No Kwitansi, atau Nama PT)... [Ctrl+K /]"
-                className="w-full pl-9 pr-16 py-1.5 text-xs bg-slate-100 focus:bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors"
-              />
-              {quickSearchQuery ? (
-                <button
-                  onClick={() => setQuickSearchQuery('')}
-                  className="absolute right-2.5 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : (
-                <span className="absolute right-2.5 text-[10px] font-mono text-slate-400 border border-slate-300 rounded px-1.5 py-0.5 pointer-events-none">
-                  Ctrl+K
-                </span>
-              )}
+      {/* TOP HEADER DENGAN 3 MENU UTAMA */}
+      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 no-print">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          {/* Brand Identity */}
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-extrabold text-sm tracking-tighter shadow-xs">
+              DEE
             </div>
-
-            {/* Dropdown Hasil Quick Search */}
-            {isSearchFocused && quickSearchQuery.trim() !== '' && (
-              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-300 rounded-lg shadow-lg overflow-hidden z-50">
-                <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>
-                    Hasil Pencarian Cepat ({quickSearchResults.length} ditemukan) — Klik untuk buka Tracking Timeline
-                  </span>
-                  <button
-                    onClick={() => setIsSearchFocused(false)}
-                    className="text-slate-600 hover:text-slate-900 font-semibold"
-                  >
-                    Tutup
-                  </button>
-                </div>
-
-                {quickSearchResults.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    Tidak ditemukan faktur dengan kata kunci &quot;{quickSearchQuery}&quot;.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-200 max-h-96 overflow-y-auto">
-                    {quickSearchResults.map((inv) => {
-                      const prefix = inv.noFaktur.slice(0, -5);
-                      const last5 = inv.noFaktur.slice(-5);
-                      return (
-                        <div
-                          key={inv.id}
-                          onClick={() => {
-                            setSelectedInvoiceForDrawer(inv);
-                            setIsSearchFocused(false);
-                          }}
-                          className="p-3 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-4 text-xs transition-colors"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-slate-500">
-                                #{prefix}
-                                <strong className="text-slate-950 bg-amber-100 px-0.5 rounded">
-                                  {last5}
-                                </strong>
-                              </span>
-                              <span className="text-slate-400">·</span>
-                              <span className="font-bold text-slate-900">
-                                {inv.namaPelanggan}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              Asal: {inv.asalLokasi} · Tgl: {formatTanggalIndo(inv.tglFaktur)} · Kolektor:{' '}
-                              <strong className="text-slate-700">{inv.kolektor}</strong> · Status:{' '}
-                              <strong className="text-slate-800">{inv.status}</strong>
-                            </div>
-                          </div>
-
-                          <div className="text-right shrink-0">
-                            <div className="font-mono font-bold text-slate-900 tabular-nums">
-                              {formatRupiah(inv.nominal)}
-                            </div>
-                            <div className="text-[11px] text-slate-500 flex items-center justify-end gap-1 mt-0.5">
-                              Detail Timeline <ArrowRight className="w-3 h-3" />
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm tracking-tight text-white">
+                  AR Ops &amp; Collector Hub
+                </span>
+                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-mono font-semibold uppercase bg-slate-800 text-blue-400 rounded border border-slate-700">
+                  PT. DAGSAP ENDURA EATORE
+                </span>
               </div>
-            )}
+              <p className="text-[11px] text-slate-400 hidden md:block">
+                Kontrol Faktur Google Sheets • Generator Epson LX-300+II • Gabung PDF
+              </p>
+            </div>
           </div>
 
-          {/* Primary Action Button (1 Primary CTA in Header) */}
-          <div className="shrink-0">
+          {/* 3-TAB NAVIGATION */}
+          <nav className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700/80">
             <button
-              onClick={() => setActiveModule('generator')}
-              className="px-3.5 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+              onClick={() => setActiveTab('faktur')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'faktur'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>1. Data Faktur</span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                  activeTab === 'faktur'
+                    ? 'bg-blue-700 text-blue-100'
+                    : 'bg-slate-700 text-slate-300'
+                }`}
+              >
+                {invoices.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('cetak')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'cetak'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+              }`}
             >
               <Printer className="w-3.5 h-3.5" />
-              Cetak TT &amp; Kwitansi
+              <span>2. Cetak Kwitansi &amp; TT</span>
+              {selectedInvoiceIds.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                    activeTab === 'cetak'
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  }`}
+                >
+                  {selectedInvoiceIds.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('pengaturan')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'pengaturan'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>3. Pengaturan &amp; Koneksi Sheets</span>
+            </button>
+          </nav>
+
+          {/* Status Indicator */}
+          <div className="hidden lg:flex items-center gap-2">
+            <button
+              onClick={() => setActiveTab('pengaturan')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                !isDemoMode
+                  ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
+                  : 'bg-slate-800 border-slate-700 text-amber-300'
+              }`}
+              title="Status Koneksi Google Sheets"
+            >
+              <Link2 className="w-3 h-3" />
+              <span>
+                {!isDemoMode
+                  ? `Sheets: ${activeSheetTab}`
+                  : 'Mode Demo Lokal'}
+              </span>
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        {/* MAIN CONTENT VIEWPORT */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
-          {activeModule === 'dashboard' && (
-            <DashboardModule
-              invoices={invoices}
-              customers={customers}
-              onSelectInvoice={(inv) => setSelectedInvoiceForDrawer(inv)}
-              onNavigateModule={(mod) => setActiveModule(mod)}
-              onSendToPrint={handleSendToPrint}
-            />
-          )}
+      {/* MAIN WORKSPACE */}
+      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4">
+        {activeTab === 'faktur' && (
+          <DataFakturModule
+            invoices={invoices}
+            customers={customers}
+            settings={settings}
+            sheetTabs={sheetTabs}
+            activeSheetTab={activeSheetTab}
+            isLoadingSheet={isLoadingSheets}
+            onSelectSheetTab={handleSelectSheetTab}
+            onRefreshSheet={() =>
+              loadTabFromGoogleSheets(activeSheetTab, false)
+            }
+            onAddInvoices={handleAddInvoices}
+            onUpdateInvoicesAndWriteBack={handleUpdateInvoicesAndWriteBack}
+            onSendToPrint={(ids) => {
+              setSelectedInvoiceIds(ids);
+              setActiveTab('cetak');
+            }}
+            onSelectInvoice={(inv) => {
+              setSelectedInvoiceIds([inv.id]);
+            }}
+            onNotify={(msg) => showToast(msg, 'success')}
+          />
+        )}
 
-          {activeModule === 'intake' && (
-            <IntakeModule
-              invoices={invoices}
-              customers={customers}
-              collectors={settings.daftarKolektor}
-              onAddInvoices={handleAddInvoices}
-            />
-          )}
+        {activeTab === 'cetak' && (
+          <GeneratorModule
+            invoices={invoices}
+            customers={customers}
+            selectedInvoiceIds={selectedInvoiceIds}
+            onSelectBatch={setSelectedInvoiceIds}
+            settings={settings}
+            onUpdateSettings={setSettings}
+            onCommitPrintNumbersAndWriteBack={
+              handleCommitPrintNumbersAndWriteBack
+            }
+            onUpdateNominalInline={handleUpdateNominalInline}
+            onNotify={(msg) => showToast(msg, 'success')}
+          />
+        )}
 
-          {activeModule === 'dispatch' && (
-            <DispatchModule
-              invoices={invoices}
-              customers={customers}
-              settings={settings}
-              onUpdateInvoices={handleUpdateInvoices}
-              onSendToPrint={handleSendToPrint}
-              onSelectInvoice={(inv) => setSelectedInvoiceForDrawer(inv)}
-            />
-          )}
+        {activeTab === 'pengaturan' && (
+          <MasterSettingsModule
+            customers={customers}
+            onSaveCustomers={setCustomers}
+            settings={settings}
+            onUpdateSettings={setSettings}
+            invoices={invoices}
+            isConnectedToSheets={!isDemoMode}
+            onSwitchToDemoMode={() => {
+              setIsDemoMode(true);
+              showToast('Mode Demo Lokal diaktifkan', 'info');
+            }}
+            onRestoreBackup={(data) => {
+              setInvoices(data.invoices);
+              setCustomers(data.customers);
+              setSettings(data.settings);
+              showToast('Data backup JSON berhasil dipulihkan!', 'success');
+            }}
+            onResetDemo={handleResetDemo}
+            onSheetsConnected={async (tabs) => {
+              if (tabs.length > 0) {
+                setSheetTabs(tabs);
+                setActiveSheetTab(tabs[0]);
+                await loadTabFromGoogleSheets(tabs[0], false);
+              } else {
+                await loadTabFromGoogleSheets(activeSheetTab, false);
+              }
+            }}
+            onNotify={(msg) => showToast(msg, 'success')}
+          />
+        )}
+      </main>
 
-          {activeModule === 'generator' && (
-            <GeneratorModule
-              invoices={invoices}
-              customers={customers}
-              settings={settings}
-              preselectedInvoiceIds={preselectedPrintIds}
-              onUpdateInvoices={handleUpdateInvoices}
-              onUpdateSettings={setSettings}
-            />
-          )}
-
-          {activeModule === 'online' && (
-            <OnlineTFModule
-              invoices={invoices}
-              customers={customers}
-              settings={settings}
-              onUpdateInvoices={handleUpdateInvoices}
-              onOpenPdfBundler={handleSendToPrint}
-            />
-          )}
-
-          {activeModule === 'master' && (
-            <MasterCustomerModule
-              customers={customers}
-              collectors={settings.daftarKolektor}
-              onSaveCustomer={handleSaveCustomer}
-              onDeleteCustomer={handleDeleteCustomer}
-              onBulkMergeCustomers={setCustomers}
-              storageMode={storageMode}
-              onSyncChunksToCloud={handleSyncChunksToCloud}
-              isSyncingCloud={isSyncingCloud}
-            />
-          )}
-
-          {activeModule === 'settings' && (
-            <SettingsModule
-              settings={settings}
-              invoices={invoices}
-              customers={customers}
-              storageMode={storageMode}
-              currentUser={currentUser}
-              onUpdateSettings={setSettings}
-              onSwitchStorageMode={handleSwitchStorageMode}
-              onResetDemoData={handleResetDemoData}
-              onRestoreBackup={(data) => {
-                setSettings(data.settings);
-                setCustomers(data.customers);
-                setInvoices(data.invoices);
-              }}
-              onSyncAllToCloud={handleSyncChunksToCloud}
-            />
-          )}
-        </main>
+      {/* TOAST NOTIFICATIONS */}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md no-print">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold transition-all ${
+              t.type === 'error'
+                ? 'bg-rose-950 text-white border-rose-800'
+                : t.type === 'info'
+                ? 'bg-slate-900 text-white border-slate-700'
+                : 'bg-emerald-950 text-white border-emerald-800'
+            }`}
+          >
+            {t.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : t.type === 'info' ? (
+              <Info className="w-4 h-4 text-blue-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{t.message}</span>
+          </div>
+        ))}
       </div>
-
-      {/* DRAWER DETAIL & TRACKING TIMELINE FAKTUR */}
-      <InvoiceDetailDrawer
-        invoice={selectedInvoiceForDrawer}
-        customer={drawerCustomer}
-        onClose={() => setSelectedInvoiceForDrawer(null)}
-        onSendToPrint={handleSendToPrint}
-      />
     </div>
   );
 }
+
+export default App;
