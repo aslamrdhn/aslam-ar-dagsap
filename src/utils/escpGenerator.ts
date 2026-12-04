@@ -3,6 +3,8 @@ import { formatRupiah, formatTanggalIndo, terbilang } from './terbilang';
 
 const ESC = '\x1B';
 const FF = '\x0C';
+const SI_CONDENSED_ON = '\x0F';
+const DC2_CONDENSED_OFF = '\x12';
 const RESET = `${ESC}@`;
 const BOLD_ON = `${ESC}E`;
 const BOLD_OFF = `${ESC}F`;
@@ -45,11 +47,29 @@ function wrapText(text: string, maxWidth: number): string[] {
   return lines.length > 0 ? lines : [''];
 }
 
+function applyCalibrationOffsets(lines: string[], settings: AppSettings): string[] {
+  // Konversi offsetAtasMm (~4.23mm per baris @ 6 LPI) & offsetKiriMm (~2.54mm per karakter @ 10 CPI)
+  const extraTopLines = Math.max(
+    0,
+    Math.round((settings.printerKalibrasi.offsetAtasMm || 0) / 4.2)
+  );
+  const extraLeftSpaces = Math.max(
+    0,
+    Math.round((settings.printerKalibrasi.offsetKiriMm || 0) / 2.5)
+  );
+  const leftPad = ' '.repeat(extraLeftSpaces);
+  const topLines = new Array(extraTopLines).fill('');
+  return [...topLines, ...lines.map((l) => (l ? leftPad + l : l))];
+}
+
 export interface EscpTTParams {
   namaPelanggan: string;
   noTandaTerima: string;
   keterangan?: string;
   invoices: InvoiceRecord[];
+  grandTotalNominal?: number;
+  halamanKe?: number;
+  totalHalaman?: number;
   settings: AppSettings;
   includeEscBytes: boolean;
 }
@@ -58,7 +78,17 @@ export interface EscpTTParams {
  * Menghasilkan Tanda Terima 80 Kolom Presisi untuk Epson LX-300+II
  */
 export function generateEscpTandaTerima(params: EscpTTParams): string {
-  const { namaPelanggan, noTandaTerima, keterangan, invoices, settings, includeEscBytes } = params;
+  const {
+    namaPelanggan,
+    noTandaTerima,
+    keterangan,
+    invoices,
+    grandTotalNominal,
+    halamanKe = 1,
+    totalHalaman = 1,
+    settings,
+    includeEscBytes,
+  } = params;
   const bOn = includeEscBytes ? BOLD_ON : '';
   const bOff = includeEscBytes ? BOLD_OFF : '';
 
@@ -71,8 +101,13 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
     padRight(settings.printerKalibrasi.tampilkanLogoDotMatrix ? '[DEE]' : '', 16) +
       `${bOn}${padLeft(settings.namaPerusahaan, 64)}${bOff}`
   );
+  const titleRight =
+    totalHalaman > 1
+      ? `TANDA TERIMA (Hal ${halamanKe}/${totalHalaman})`
+      : 'TANDA TERIMA';
   lines.push(
-    padRight(`No. TT: ${noTandaTerima}`, 40) + `${bOn}${padLeft('TANDA TERIMA', 40)}${bOff}`
+    padRight(`No. TT: ${noTandaTerima}`, 40) +
+      `${bOn}${padLeft(titleRight, 40)}${bOff}`
   );
   lines.push(lineEq);
   lines.push(`Telah Terima Dari : ${settings.telahTerimaDari}`);
@@ -85,12 +120,12 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
   lines.push(lineDash);
 
   const minRows = Math.max(5, invoices.length);
-  let total = 0;
+  let pageTotal = 0;
 
   for (let i = 0; i < minRows; i++) {
     const inv = invoices[i];
     if (inv) {
-      total += inv.nominal;
+      pageTotal += inv.nominal;
       const noStr = padRight(`${i + 1}.`, 4);
       const tglStr = padRight(formatTanggalIndo(inv.tglFaktur), 12);
       const fakStr = padRight(inv.noFaktur, 32);
@@ -104,17 +139,31 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
   }
 
   lines.push(lineDash);
-  const totalLabel = 'TOTAL :';
-  const totalVal = formatRupiah(total);
+  const totalLabel =
+    totalHalaman > 1 ? `SUBTOTAL HAL ${halamanKe}/${totalHalaman} :` : 'TOTAL :';
+  const totalVal = formatRupiah(pageTotal);
   lines.push(
     `| ${padLeft(totalLabel, 54)} | ${bOn}${padLeft(totalVal, 19)}${bOff} |`
   );
+
+  if (
+    totalHalaman > 1 &&
+    halamanKe === totalHalaman &&
+    grandTotalNominal !== undefined
+  ) {
+    lines.push(
+      `| ${padLeft('TOTAL KESELURUHAN :', 54)} | ${bOn}${padLeft(
+        formatRupiah(grandTotalNominal),
+        19
+      )}${bOff} |`
+    );
+  }
+
   lines.push(lineEq);
   lines.push('');
   lines.push(
     padRight('      Menyerahkan,', 40) + padLeft('Penerima,             ', 40)
   );
-  lines.push('');
   lines.push('');
   lines.push('');
   lines.push(
@@ -125,12 +174,13 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
   lines.push(`Note : Tanda terima harap di / E-mail : ${settings.emailFooterTT}`);
   lines.push(lineEq);
 
-  return lines.join('\r\n');
+  return applyCalibrationOffsets(lines, settings).join('\r\n');
 }
 
 export interface EscpKwitansiParams {
   namaPelanggan: string;
   noKwitansi: string;
+  untukPembayaran?: string;
   invoices: InvoiceRecord[];
   settings: AppSettings;
   tanggalCetakYmd: string;
@@ -141,7 +191,15 @@ export interface EscpKwitansiParams {
  * Menghasilkan Kwitansi 80 Kolom Presisi untuk Epson LX-300+II
  */
 export function generateEscpKwitansi(params: EscpKwitansiParams): string {
-  const { namaPelanggan, noKwitansi, invoices, settings, tanggalCetakYmd, includeEscBytes } = params;
+  const {
+    namaPelanggan,
+    noKwitansi,
+    untukPembayaran,
+    invoices,
+    settings,
+    tanggalCetakYmd,
+    includeEscBytes,
+  } = params;
   const bOn = includeEscBytes ? BOLD_ON : '';
   const bOff = includeEscBytes ? BOLD_OFF : '';
 
@@ -172,7 +230,9 @@ export function generateEscpKwitansi(params: EscpKwitansiParams): string {
   });
   lines.push(lineDash);
 
-  const pembayaranText = `Pembayaran Invoice / Faktur No. : ${daftarNoFaktur}`;
+  const pembayaranText =
+    untukPembayaran?.trim() ||
+    `Pembayaran Invoice / Faktur No. : ${daftarNoFaktur}`;
   const bayarLines = wrapText(pembayaranText, 58);
   bayarLines.forEach((bl, idx) => {
     const prefix = idx === 0 ? 'Untuk Pembayaran  : ' : '                    ';
@@ -183,30 +243,39 @@ export function generateEscpKwitansi(params: EscpKwitansiParams): string {
   lines.push('');
 
   const tglCetakStr = `${settings.kotaKwitansi}, ${formatTanggalIndo(tanggalCetakYmd)}`;
-  lines.push(padRight('+------------------------------------+', 42) + padLeft(tglCetakStr, 38));
+  lines.push(
+    padRight('+------------------------------------+', 42) +
+      padLeft(tglCetakStr, 38)
+  );
   lines.push(
     padRight(`| JUMLAH : ${padLeft(formatRupiah(total), 25)} |`, 42) +
       padLeft(wajibMaterai ? '[ Materai Rp 10.000 ]' : '', 38)
   );
-  lines.push(padRight('+------------------------------------+', 42) + padLeft('', 38));
+  lines.push(
+    padRight('+------------------------------------+', 42) + padLeft('', 38)
+  );
   lines.push('');
   lines.push(
     padRight('', 42) + padLeft(`(${settings.penandatanganKwitansi})`, 38)
   );
   lines.push(lineEq);
 
-  return lines.join('\r\n');
+  return applyCalibrationOffsets(lines, settings).join('\r\n');
 }
 
 export function buildCompleteEscpPayload(
   pages: string[],
   ukuranKertas: 'PRS_5_5' | 'FULL_11' | 'A4',
-  includeEscBytes: boolean
+  includeEscBytes: boolean,
+  modeCondensed80Col = true
 ): string {
   if (!includeEscBytes) {
-    return pages.join('\r\n\r\n' + '.'.repeat(80) + ' [BATAS SOBEKAN KERTAS] ' + '\r\n\r\n');
+    return pages.join(
+      '\r\n\r\n' + '.'.repeat(80) + ' [BATAS SOBEKAN KERTAS] ' + '\r\n\r\n'
+    );
   }
   const pageLenCmd = ukuranKertas === 'PRS_5_5' ? PAGE_LEN_33 : PAGE_LEN_66;
-  const headerInit = `${RESET}${pageLenCmd}`;
+  const pitchCmd = modeCondensed80Col ? SI_CONDENSED_ON : DC2_CONDENSED_OFF;
+  const headerInit = `${RESET}${pageLenCmd}${pitchCmd}`;
   return headerInit + pages.map((p) => p + FF).join('');
 }

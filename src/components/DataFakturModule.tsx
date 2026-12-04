@@ -86,10 +86,10 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
 
   // Modal Update Hasil (Floating Action Bar -> writeBack ke Sheets)
   const [showUpdateHasilModal, setShowUpdateHasilModal] = useState<boolean>(false);
-  const [hasilStatus, setHasilStatus] = useState<'Berhasil TF' | 'Pending'>('Berhasil TF');
+  const [hasilStatus, setHasilStatus] = useState<'Berhasil TF' | 'Pending' | ''>('');
   const [hasilCatatan, setHasilCatatan] = useState<string>('');
   const [hasilKolektor, setHasilKolektor] = useState<string>('');
-  const [hasilTglDibawa, setHasilTglDibawa] = useState<string>(ymd);
+  const [hasilTglDibawa, setHasilTglDibawa] = useState<string>('');
 
   // Modal Cetak Manifest Kolektor
   const [showManifestModal, setShowManifestModal] = useState<boolean>(false);
@@ -176,9 +176,18 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
     }
   };
 
-  // Simpan Edit Cepat Nominal & WriteBack ke Sheets
+  // Simpan Edit Cepat Nominal & WriteBack ke Sheets (Tolak input kosong atau <= 0 agar tidak menimpa jadi Rp 0)
   const handleSaveInlineNominal = (inv: InvoiceRecord) => {
+    if (!tempNominalText.trim()) {
+      setEditingNominalId(null);
+      setTempNominalText('');
+      return;
+    }
     const newNom = parseSheetNumber(tempNominalText);
+    if (newNom <= 0) {
+      onNotify('Nominal harus lebih besar dari Rp 0.');
+      return;
+    }
     const updated: InvoiceRecord = {
       ...inv,
       nominal: newNom,
@@ -195,6 +204,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
       [
         {
           rowIndex: inv.rowIndex,
+          sheetName: inv.sheetName || activeSheetTab,
           noFaktur: inv.noFaktur,
           nominal: newNom,
         },
@@ -212,7 +222,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
     onNotify(`5 Digit Tersalin (${selectedInvoices.length} faktur): ${digits}`);
   };
 
-  // Floating Action 2: Salin WA Kolektor
+  // Floating Action 2: Salin WA Kolektor (Mendukung multi-kolektor)
   const handleCopyWAKolektor = async () => {
     if (selectedInvoices.length === 0) return;
     const grouped = new Map<string, InvoiceRecord[]>();
@@ -222,10 +232,13 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
       grouped.set(inv.namaPelanggan, arr);
     });
 
+    const uniqueCollectors = Array.from(
+      new Set(selectedInvoices.map((i) => i.kolektor || 'Kolektor'))
+    );
     const namaKol =
       filterCollector !== 'ALL'
         ? filterCollector
-        : selectedInvoices[0]?.kolektor || 'Kolektor';
+        : uniqueCollectors.join(', ');
 
     const lines: string[] = [];
     lines.push(`*DAFTAR TUGAS KOLEKTOR — ${settings.namaPerusahaan}*`);
@@ -238,7 +251,9 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
     grouped.forEach((list, pt) => {
       const sub = list.reduce((s, i) => s + i.nominal, 0);
       const d5 = list.map((i) => i.noFaktur.slice(-5)).join(', ');
-      lines.push(`${idx}. *${pt}* (${list[0].tipeKegiatan})`);
+      const kolLabel =
+        uniqueCollectors.length > 1 ? ` - PIC: ${list[0].kolektor}` : '';
+      lines.push(`${idx}. *${pt}* (${list[0].tipeKegiatan}${kolLabel})`);
       lines.push(`   • ${list.length} Faktur [${d5}] = ${formatRupiah(sub)}`);
       idx++;
     });
@@ -251,6 +266,10 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
   const handleConfirmUpdateHasil = (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedInvoices.length === 0) return;
+    if (!hasilStatus) {
+      onNotify('Pilih status hasil Tukar Faktur terlebih dahulu (Berhasil TF atau Pending).');
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     const updatedRecords: InvoiceRecord[] = [];
@@ -263,11 +282,16 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
       const jt =
         nextStatus === 'Berhasil TF' ? tambahHariKalender(ymd, topHari) : inv.tanggalJatuhTempo;
 
+      // Jangan timpa tanggalDibawa lama jika user tidak mengisi hasilTglDibawa baru
+      const preservedTglDibawa = hasilTglDibawa.trim()
+        ? hasilTglDibawa.trim()
+        : inv.tanggalDibawa;
+
       const nextInv: InvoiceRecord = {
         ...inv,
         status: nextStatus,
         kolektor: hasilKolektor || inv.kolektor,
-        tanggalDibawa: hasilTglDibawa || inv.tanggalDibawa,
+        tanggalDibawa: preservedTglDibawa,
         tanggalBerhasilTF: nextStatus === 'Berhasil TF' ? ymd : inv.tanggalBerhasilTF,
         tanggalJatuhTempo: jt,
         alasanPending: nextStatus === 'Pending' ? hasilCatatan : undefined,
@@ -284,12 +308,14 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
       updatedRecords.push(nextInv);
       sheetUpdates.push({
         rowIndex: inv.rowIndex,
+        sheetName: inv.sheetName || activeSheetTab,
         noFaktur: inv.noFaktur,
         status: nextStatus,
         hasil: hasilCatatan ? `${nextStatus} - ${hasilCatatan}` : nextStatus,
         kolektor: nextInv.kolektor,
         tanggalDibawa: nextInv.tanggalDibawa,
         tanggalBerhasilTF: nextInv.tanggalBerhasilTF,
+        tanggalJatuhTempo: nextInv.tanggalJatuhTempo,
         alasanPending: nextInv.alasanPending,
         catatan: nextInv.catatan,
       });
@@ -297,7 +323,9 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
 
     onUpdateInvoicesAndWriteBack(updatedRecords, sheetUpdates);
     setShowUpdateHasilModal(false);
+    setHasilStatus('');
     setHasilCatatan('');
+    setHasilTglDibawa('');
   };
 
   return (
@@ -784,7 +812,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Tanggal Dibawa
+                    Ubah Tanggal Dibawa (Kosongkan jika tetap)
                   </label>
                   <input
                     type="date"
@@ -806,7 +834,8 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-slate-900 text-white font-bold rounded-lg hover:bg-slate-800"
+                disabled={!hasilStatus}
+                className="px-4 py-2 bg-slate-900 text-white font-bold rounded-lg hover:bg-slate-800 disabled:opacity-40"
               >
                 Simpan &amp; WriteBack ke Sheets
               </button>

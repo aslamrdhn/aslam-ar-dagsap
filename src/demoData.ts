@@ -14,7 +14,7 @@ export const DEFAULT_COLLECTORS = [
 export const DEFAULT_SETTINGS: AppSettings = {
   namaPerusahaan: 'PT. DAGSAP ENDURA EATORE',
   telahTerimaDari: 'Accounting PT. Dagsap Endura Eatore',
-  emailFooterTT: 'aslamramadhan08@gmail.com',
+  emailFooterTT: 'ar-collection@dagsap-endura.co.id',
   kotaKwitansi: 'Depok',
   penandatanganKwitansi: 'Accounting / AR',
   daftarKolektor: DEFAULT_COLLECTORS,

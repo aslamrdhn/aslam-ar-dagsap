@@ -12,13 +12,14 @@ import {
   CheckCircle2,
   Link2,
   RefreshCw,
-  AlertTriangle,
   Sliders,
-  ExternalLink,
-  ClipboardPaste,
   Code2,
   Copy,
   ShieldAlert,
+  Lock,
+  LogOut,
+  Cloud,
+  Unplug,
 } from 'lucide-react';
 import {
   CustomerMaster,
@@ -29,15 +30,15 @@ import {
 } from '../types';
 import { DEFAULT_COLLECTORS } from '../demoData';
 import {
-  SheetsConnectionConfig,
   SheetsDiagnosisResult,
-  getSheetsConfig,
-  saveSheetsConfig,
+  ServerAuthStatus,
+  fetchServerAuthStatus,
+  claimInitialAdminPasscode,
+  loginAdminPasscode,
+  logoutAdminSession,
+  saveServerSheetsConfig,
   pingSheetsBridge,
-  parseManualJsonFromBrowserTab,
   copyTextSafe,
-  DEFAULT_USER_WEBAPP_URL,
-  DEFAULT_USER_DEV_URL,
 } from '../services/sheetsBridge';
 
 interface MasterSettingsModuleProps {
@@ -48,172 +49,153 @@ interface MasterSettingsModuleProps {
   invoices: InvoiceRecord[];
   activeSheetTab: string;
   isConnectedToSheets: boolean;
+  authStatus: ServerAuthStatus | null;
+  onAuthStatusChanged: (next: ServerAuthStatus) => void;
   onSwitchToDemoMode: () => void;
   onRestoreBackup: (data: {
     invoices: InvoiceRecord[];
     customers: CustomerMaster[];
     settings: AppSettings;
   }) => void;
-  onManualImportFromTab: (payload: {
-    sheets?: string[];
-    invoices?: InvoiceRecord[];
-  }) => void;
   onResetDemo: () => void;
   onSheetsConnected: (tabs: string[]) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
-const RECOMMENDED_APPS_SCRIPT_CODE = `/**
- * AR OPS BRIDGE - Koneksi 2 Arah Google Sheets (Database Collection) <-> Web App
- * CARA DEPLOY WAJIB AGAR BISA KONEK:
- * 1. Klik "Terapkan" (Deploy) > "Kelola penerapan" (Manage deployments) > Klik ikon Pensil (Edit)
- * 2. Pilih Versi: "Versi baru" (New version)
- * 3. Jalankan sebagai (Execute as): "Saya" (Me)
- * 4. Siapa yang memiliki akses (Who has access): WAJIB pilih "Siapa saja" (Anyone) - pilihan paling bawah!
+const PRODUCTION_APPS_SCRIPT_REFERENCE = `/**
+ * AR OPS & COLLECTOR HUB — PT. DAGSAP ENDURA EATORE
+ * Google Apps Script Bridge (File: apps-script/Code.gs)
+ *
+ * CARA KONFIGURASI AMAN (TANPA HARDCODE SECRET KEY DI KODE):
+ * 1. Buka Google Sheets -> Ekstensi -> Apps Script
+ * 2. Klik ikon Roda Gigi (Pengaturan Proyek / Project Settings) di kiri
+ * 3. Scroll ke "Properti Skrip" (Script Properties) -> Tambah properti:
+ *    - Properti: SECRET_KEY
+ *    - Nilai   : (isi kunci rahasia acak minimal 16 karakter)
+ * 4. Klik "Terapkan" (Deploy) -> "Penerapan Baru" (New deployment) -> Aplikasi Web:
+ *    - Jalankan sebagai: Saya (Me)
+ *    - Siapa yang memiliki akses: Siapa saja (Anyone)
  */
-
-const SECRET_KEY = "aslam1478"; // Kosongkan "" jika tidak ingin pakai password, atau samakan dengan di Web App
 
 function jsonResponse(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function checkKey(inputKey) {
-  if (!SECRET_KEY) return true;
-  return String(inputKey || "").trim() === SECRET_KEY;
+function getConfiguredSecretKey() {
+  var prop = PropertiesService.getScriptProperties().getProperty('SECRET_KEY');
+  return prop ? String(prop).trim() : '';
 }
 
-function doGet(e) {
+function isAuthorizedRequest(inputKey) {
+  var expected = getConfiguredSecretKey();
+  if (!expected) return false;
+  var provided = String(inputKey || '').trim();
+  if (!provided || provided.length !== expected.length) return false;
+  var mismatch = 0;
+  for (var i = 0; i < expected.length; i++) {
+    mismatch |= (expected.charCodeAt(i) ^ provided.charCodeAt(i));
+  }
+  return mismatch === 0;
+}
+
+function sanitizeCell(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return val;
+  var str = String(val);
+  if (/^[=+\\-@\\t\\r]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
+function doGet() {
+  return jsonResponse({
+    ok: false,
+    error: 'Gunakan metode POST melalui Server Proxy AR Ops.'
+  });
+}
+
+function doPost(e) {
   try {
-    const params = (e && e.parameter) ? e.parameter : {};
-    if (!checkKey(params.key)) {
-      return jsonResponse({ ok: false, error: "SECRET_KEY tidak cocok! Pastikan Secret Key di aplikasi diisi: " + SECRET_KEY });
+    var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    var payload = JSON.parse(rawBody);
+
+    if (!isAuthorizedRequest(payload.key)) {
+      return jsonResponse({ ok: false, error: 'Unauthorized' });
     }
 
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (!ss) {
-      return jsonResponse({ ok: false, error: "Script ini belum terhubung ke Google Sheets. Buka dari menu Ekstensi > Apps Script di dalam Google Sheets Anda." });
+      return jsonResponse({ ok: false, error: 'Spreadsheet aktif tidak ditemukan.' });
     }
 
-    const action = params.action || "listSheets";
+    var action = String(payload.action || 'listSheets');
 
-    if (action === "ping" || action === "listSheets") {
-      const sheets = ss.getSheets().map(s => s.getName());
+    if (action === 'ping' || action === 'listSheets') {
+      var sheets = ss.getSheets().map(function(s) { return s.getName(); });
       return jsonResponse({ ok: true, sheets: sheets });
     }
 
-    if (action === "getData") {
-      const sheetName = params.sheet || ss.getSheets()[0].getName();
-      const sheet = ss.getSheetByName(sheetName);
-      if (!sheet) return jsonResponse({ ok: false, error: "Tab tidak ditemukan: " + sheetName });
-
-      const values = sheet.getDataRange().getDisplayValues();
-      if (values.length < 2) return jsonResponse({ ok: true, rows: [] });
-
-      const headers = values[0].map(h => String(h).trim());
-      const rows = [];
-      for (let r = 1; r < values.length; r++) {
-        const rowObj = { rowIndex: r + 1 };
-        let hasContent = false;
-        for (let c = 0; c < headers.length; c++) {
-          const key = headers[c] || ("col_" + c);
+    if (action === 'getData') {
+      var sheetName = payload.sheet || ss.getSheets()[0].getName();
+      var sheet = ss.getSheetByName(sheetName);
+      if (!sheet) return jsonResponse({ ok: false, error: 'Tab tidak ditemukan: ' + sheetName });
+      var values = sheet.getDataRange().getDisplayValues();
+      if (values.length < 2) return jsonResponse({ ok: true, sheet: sheetName, rows: [] });
+      var headers = values[0].map(function(h) { return String(h).trim(); });
+      var rows = [];
+      for (var r = 1; r < values.length; r++) {
+        var rowObj = { rowIndex: r + 1 };
+        var hasContent = false;
+        for (var c = 0; c < headers.length; c++) {
+          var key = headers[c] || ('col_' + c);
           rowObj[key] = values[r][c];
-          if (values[r][c] !== "") hasContent = true;
+          if (values[r][c] !== '') hasContent = true;
         }
         if (hasContent) rows.push(rowObj);
       }
       return jsonResponse({ ok: true, sheet: sheetName, rows: rows });
     }
 
-    if (action === "getMaster") {
-      const masterSheet = ss.getSheetByName("MASTER") || ss.getSheetByName("Master Pelanggan");
+    if (action === 'getMaster') {
+      var masterSheet = ss.getSheetByName('MASTER') || ss.getSheetByName('Master Pelanggan');
       if (!masterSheet) return jsonResponse({ ok: true, master: [] });
-      const values = masterSheet.getDataRange().getDisplayValues();
-      if (values.length < 2) return jsonResponse({ ok: true, master: [] });
-      const headers = values[0].map(h => String(h).trim());
-      const master = [];
-      for (let r = 1; r < values.length; r++) {
-        const obj = {};
-        for (let c = 0; c < headers.length; c++) {
-          obj[headers[c] || ("col_" + c)] = values[r][c];
+      var mValues = masterSheet.getDataRange().getDisplayValues();
+      if (mValues.length < 2) return jsonResponse({ ok: true, master: [] });
+      var mHeaders = mValues[0].map(function(h) { return String(h).trim(); });
+      var master = [];
+      for (var mr = 1; mr < mValues.length; mr++) {
+        var obj = {};
+        for (var mc = 0; mc < mHeaders.length; mc++) {
+          obj[mHeaders[mc] || ('col_' + mc)] = mValues[mr][mc];
         }
         master.push(obj);
       }
       return jsonResponse({ ok: true, master: master });
     }
 
-    return jsonResponse({ ok: false, error: "Action tidak dikenal: " + action });
+    if (action === 'issueNumbers') {
+      var count = Math.max(1, Math.min(500, Number(payload.count) || 1));
+      var lock = LockService.getScriptLock();
+      lock.waitLock(10000);
+      try {
+        var props = PropertiesService.getScriptProperties();
+        var currentCounter = Number(props.getProperty('KWITANSI_COUNTER') || payload.fallbackCounter || 0);
+        var startCounter = currentCounter + 1;
+        var endCounter = currentCounter + count;
+        props.setProperty('KWITANSI_COUNTER', String(endCounter));
+        return jsonResponse({ ok: true, startCounter: startCounter, endCounter: endCounter });
+      } finally {
+        lock.releaseLock();
+      }
+    }
+
+    // Untuk appendRows & writeBack lengkap dengan LockService + assertRowMatchesInvoice,
+    // salin langsung dari file /apps-script/Code.gs di repositori proyek ini.
+    return jsonResponse({ ok: false, error: 'Lihat file /apps-script/Code.gs lengkap di repo.' });
   } catch (err) {
-    return jsonResponse({ ok: false, error: err.message });
-  }
-}
-
-function doPost(e) {
-  try {
-    const rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : "{}";
-    const payload = JSON.parse(rawBody);
-    if (!checkKey(payload.key)) {
-      return jsonResponse({ ok: false, error: "SECRET_KEY tidak cocok!" });
-    }
-
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(payload.sheetName) || ss.getSheets()[0];
-    const action = payload.action;
-
-    if (action === "appendRows" && Array.isArray(payload.rows)) {
-      payload.rows.forEach(r => {
-        sheet.appendRow([
-          r.tglFaktur || "",
-          r.noFaktur || "",
-          r.namaPelanggan || "",
-          r.nominal || 0,
-          r.kolektor || "",
-          r.tanggalDibawa || "",
-          r.noKwitansi || "",
-          r.status || "",
-          r.catatan || ""
-        ]);
-      });
-      return jsonResponse({ ok: true, added: payload.rows.length });
-    }
-
-    if (action === "writeBack" && Array.isArray(payload.updates)) {
-      const data = sheet.getDataRange().getDisplayValues();
-      const headers = (data[0] || []).map(h => String(h).toLowerCase().trim());
-      const colFaktur = headers.findIndex(h => h.includes("faktur") || h.includes("invoice"));
-      const colKwitansi = headers.findIndex(h => h.includes("kwitansi"));
-      const colNominal = headers.findIndex(h => h.includes("nominal") || h.includes("nilai") || h.includes("jumlah"));
-      const colKolektor = headers.findIndex(h => h.includes("kolektor"));
-      const colDibawa = headers.findIndex(h => h.includes("dibawa"));
-      const colStatus = headers.findIndex(h => h.includes("status") || h.includes("hasil"));
-
-      let updatedCount = 0;
-      payload.updates.forEach(u => {
-        let targetRow = u.rowIndex;
-        if (!targetRow && colFaktur >= 0) {
-          for (let r = 1; r < data.length; r++) {
-            if (String(data[r][colFaktur]).trim() === String(u.noFaktur).trim()) {
-              targetRow = r + 1;
-              break;
-            }
-          }
-        }
-        if (targetRow && targetRow >= 2) {
-          if (u.noKwitansi !== undefined && colKwitansi >= 0) sheet.getRange(targetRow, colKwitansi + 1).setValue(u.noKwitansi);
-          if (u.nominal !== undefined && colNominal >= 0) sheet.getRange(targetRow, colNominal + 1).setValue(u.nominal);
-          if (u.kolektor !== undefined && colKolektor >= 0) sheet.getRange(targetRow, colKolektor + 1).setValue(u.kolektor);
-          if (u.tanggalDibawa !== undefined && colDibawa >= 0) sheet.getRange(targetRow, colDibawa + 1).setValue(u.tanggalDibawa);
-          if (u.status !== undefined && colStatus >= 0) sheet.getRange(targetRow, colStatus + 1).setValue(u.status);
-          updatedCount++;
-        }
-      });
-      return jsonResponse({ ok: true, updated: updatedCount });
-    }
-
-    return jsonResponse({ ok: true });
-  } catch (err) {
-    return jsonResponse({ ok: false, error: err.message });
+    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
   }
 }`;
 
@@ -225,27 +207,33 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   invoices,
   activeSheetTab,
   isConnectedToSheets,
+  authStatus,
+  onAuthStatusChanged,
   onSwitchToDemoMode,
   onRestoreBackup,
-  onManualImportFromTab,
   onResetDemo,
   onSheetsConnected,
   onNotify,
 }) => {
-  const [sheetsConfig, setSheetsConfig] = useState<SheetsConnectionConfig>(() =>
-    getSheetsConfig()
-  );
+  // Admin Auth state
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
+
+  // Server Sheets Connection form (sent to server memory, never stored in browser storage)
+  const [webAppUrlInput, setWebAppUrlInput] = useState('');
+  const [secretKeyInput, setSecretKeyInput] = useState('');
   const [isTestingSheets, setIsTestingSheets] = useState(false);
   const [diagnosis, setDiagnosis] = useState<SheetsDiagnosisResult | null>(null);
-  const [showBrowserBridge, setShowBrowserBridge] = useState(false);
-  const [manualJsonText, setManualJsonText] = useState('');
   const [showScriptModal, setShowScriptModal] = useState(false);
+  const [showCloudflareModal, setShowCloudflareModal] = useState(false);
 
+  // Master customer table state
   const [searchQuery, setSearchQuery] = useState('');
   const [editingCustomer, setEditingCustomer] = useState<CustomerMaster | null>(
     null
   );
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // New / Edit Customer form fields
   const [formNama, setFormNama] = useState('');
@@ -261,93 +249,102 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
     useState<AturanKwitansi>('Gabung');
   const [formKontak, setFormKontak] = useState('');
 
-  const runLiveDiagnosis = async (cfgToTest?: SheetsConnectionConfig) => {
-    const targetCfg = cfgToTest || sheetsConfig;
-    const cleanUrl = targetCfg.webAppUrl.trim();
-    if (!cleanUrl) {
-      onNotify('Masukkan Web App URL (.../exec) terlebih dahulu');
+  useEffect(() => {
+    fetchServerAuthStatus().then((st) => {
+      onAuthStatusChanged(st);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passcodeInput.trim().length < 8) {
+      onNotify('Kode akses Admin minimal 8 karakter.');
+      return;
+    }
+
+    setIsSubmittingAuth(true);
+    try {
+      const res = authStatus?.requiresBootstrap
+        ? await claimInitialAdminPasscode(passcodeInput.trim())
+        : await loginAdminPasscode(passcodeInput.trim());
+
+      if (!res.ok) {
+        onNotify(res.message || 'Autentikasi gagal');
+        return;
+      }
+
+      setPasscodeInput('');
+      const updatedStatus = await fetchServerAuthStatus();
+      onAuthStatusChanged(updatedStatus);
+      onNotify('Sesi Admin aktif. Anda dapat mengelola koneksi Google Sheets.');
+
+      if (updatedStatus.hasServerSheetsConfig) {
+        const ping = await pingSheetsBridge();
+        setDiagnosis(ping);
+        if (ping.ok) {
+          await onSheetsConnected(ping.sheets || []);
+        }
+      }
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await logoutAdminSession();
+    const updatedStatus = await fetchServerAuthStatus();
+    onAuthStatusChanged(updatedStatus);
+    setDiagnosis(null);
+    onSwitchToDemoMode();
+    onNotify('Sesi Admin ditutup. Aplikasi kembali ke Mode Demo Lokal.');
+  };
+
+  const runLiveDiagnosisAndSave = async () => {
+    if (!authStatus?.authenticated) {
+      onNotify('Silakan login sebagai Admin terlebih dahulu.');
       return;
     }
 
     setIsTestingSheets(true);
     try {
-      const nextCfg: SheetsConnectionConfig = {
-        webAppUrl: cleanUrl,
-        secretKey: targetCfg.secretKey.trim(),
-      };
-      saveSheetsConfig(nextCfg);
-      setSheetsConfig(nextCfg);
+      // Save to server memory if user typed a new URL or Secret Key
+      if (webAppUrlInput.trim() || secretKeyInput.trim()) {
+        const saveRes = await saveServerSheetsConfig({
+          webAppUrl: webAppUrlInput.trim(),
+          secretKey: secretKeyInput.trim(),
+        });
+        if (!saveRes.ok) {
+          onNotify(saveRes.message || 'Gagal menyimpan konfigurasi di server.');
+          return;
+        }
+        setSecretKeyInput('');
+      }
 
-      const res = await pingSheetsBridge(nextCfg);
+      const nextAuth = await fetchServerAuthStatus();
+      onAuthStatusChanged(nextAuth);
+
+      const res = await pingSheetsBridge();
       setDiagnosis(res);
       if (res.ok) {
         onNotify(res.message);
         await onSheetsConnected(res.sheets || []);
       } else {
-        onNotify('Diagnosis menemukan kendala akses pada URL Apps Script Anda.');
+        onNotify(res.message);
       }
     } finally {
       setIsTestingSheets(false);
     }
   };
 
-  // Jalankan diagnosis otomatis saat halaman Pengaturan dibuka jika belum terkoneksi
-  useEffect(() => {
-    if (!isConnectedToSheets && sheetsConfig.webAppUrl) {
-      runLiveDiagnosis(sheetsConfig);
+  const handleDisconnectToDemo = async () => {
+    if (authStatus?.authenticated) {
+      await saveServerSheetsConfig({ disconnect: true });
+      const nextAuth = await fetchServerAuthStatus();
+      onAuthStatusChanged(nextAuth);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleManualJsonImport = () => {
-    if (!manualJsonText.trim()) {
-      onNotify('Tempelkan teks JSON dari tab browser terlebih dahulu');
-      return;
-    }
-    try {
-      const result = parseManualJsonFromBrowserTab(
-        manualJsonText,
-        activeSheetTab
-      );
-      if (result.sheets && result.sheets.length > 0) {
-        onManualImportFromTab({ sheets: result.sheets });
-        setManualJsonText('');
-        onNotify(
-          `Berhasil memuat ${result.sheets.length} nama tab dari JSON browser!`
-        );
-      } else if (result.invoices && result.invoices.length > 0) {
-        onManualImportFromTab({ invoices: result.invoices });
-        setManualJsonText('');
-        onNotify(
-          `Berhasil memuat ${result.invoices.length} faktur asli dari JSON browser!`
-        );
-      } else {
-        onNotify(
-          'JSON valid, tetapi tidak ditemukan array "rows" atau "sheets" di dalamnya.'
-        );
-      }
-    } catch (e) {
-      onNotify(
-        `Gagal membaca JSON: Pastikan Anda menyalin seluruh teks JSON ({...}) dari tab browser. (${
-          e instanceof Error ? e.message : ''
-        })`
-      );
-    }
-  };
-
-  const buildDirectBrowserTestUrl = (
-    action: 'listSheets' | 'getData',
-    sheet?: string
-  ) => {
-    const base = sheetsConfig.webAppUrl.trim() || DEFAULT_USER_WEBAPP_URL;
-    const sep = base.includes('?') ? '&' : '?';
-    const sheetParam =
-      action === 'getData'
-        ? `&sheet=${encodeURIComponent(sheet || activeSheetTab)}`
-        : '';
-    return `${base}${sep}action=${action}${sheetParam}&key=${encodeURIComponent(
-      sheetsConfig.secretKey.trim()
-    )}`;
+    setDiagnosis(null);
+    onSwitchToDemoMode();
   };
 
   const openEditModal = (c?: CustomerMaster) => {
@@ -496,12 +493,12 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   );
 
   const isDevUrlActive =
-    sheetsConfig.webAppUrl.trim().endsWith('/dev') ||
-    sheetsConfig.webAppUrl.includes('/dev?');
+    webAppUrlInput.trim().endsWith('/dev') ||
+    webAppUrlInput.includes('/dev?');
 
   return (
     <div className="space-y-5">
-      {/* KARTU PALING ATAS: KONEKSI GOOGLE SHEETS ("DATABASE COLLECTION") & DIAGNOSIS MENYELURUH */}
+      {/* KARTU 1: AUTENTIKASI ADMIN & KONEKSI SERVER GOOGLE SHEETS */}
       <div className="bg-white rounded-xl border-2 border-blue-600/80 shadow-xs p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -510,24 +507,32 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Koneksi Google Sheets 2 Arah (&ldquo;Database Collection&rdquo;)
-                &amp; Diagnosis Server
+                Autentikasi Admin &amp; Koneksi Google Sheets 2 Arah (Server Proxy)
               </h2>
               <p className="text-xs text-slate-500">
-                Terhubung melalui Server Proxy bebas CORS untuk membaca daftar
-                tab, tarik faktur, simpan No. Kwitansi, &amp; update status.
+                URL Apps Script &amp; Secret Key disimpan eksklusif di server
+                (Environment Variables) dan tidak pernah diekspos ke browser.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowCloudflareModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5 text-amber-600" />
+              Panduan Deploy Cloudflare
+            </button>
+
             <button
               onClick={() => setShowScriptModal(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 cursor-pointer"
             >
               <Code2 className="w-3.5 h-3.5 text-blue-600" />
-              Lihat Kode aslam.gs Anti-Gagal
+              Lihat Kode Apps Script (Code.gs)
             </button>
+
             <span
               className={`px-2.5 py-1 rounded-md text-xs font-bold border ${
                 isConnectedToSheets
@@ -536,112 +541,158 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               }`}
             >
               {isConnectedToSheets
-                ? 'Terhubung ke Google Sheets'
+                ? `Terhubung: ${activeSheetTab}`
                 : 'Mode Demo Lokal'}
             </span>
           </div>
         </div>
 
-        {/* Form Input URL & Secret Key */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <div className="md:col-span-7">
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              Google Apps Script Web App URL (Wajib Berakhiran{' '}
-              <code className="text-blue-700">/exec</code>, Bukan{' '}
-              <code className="text-rose-600">/dev</code>)
-            </label>
-            <input
-              type="url"
-              value={sheetsConfig.webAppUrl}
-              onChange={(e) =>
-                setSheetsConfig({ ...sheetsConfig, webAppUrl: e.target.value })
-              }
-              placeholder="https://script.google.com/macros/s/.../exec"
-              className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
-                isDevUrlActive
-                  ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
-                  : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
-              }`}
-            />
-          </div>
+        {/* PANEL LOGIN / CLAIM ADMIN PASSCODE */}
+        {!authStatus?.authenticated ? (
+          <form
+            onSubmit={handleAuthSubmit}
+            className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <div className="font-bold text-slate-900">
+                  {authStatus?.requiresBootstrap
+                    ? 'Langkah Pertama: Buat Kode Akses Admin AR (Minimal 8 Karakter)'
+                    : 'Login Admin AR Ops untuk Mengakses Google Sheets'}
+                </div>
+                <p className="text-slate-600 mt-0.5">
+                  {authStatus?.requiresBootstrap
+                    ? 'Variabel lingkungan AR_ADMIN_PASSCODE belum diatur di server. Tetapkan kode akses Admin untuk sesi server ini.'
+                    : 'Masukkan kode akses Admin AR (AR_ADMIN_PASSCODE) untuk membuka akses baca/tulis ke Google Sheets perusahaan.'}
+                </p>
+              </div>
+            </div>
 
-          <div className="md:col-span-3">
-            <label className="block text-[11px] font-bold text-slate-700 mb-1">
-              Secret Key (Baris ke-6 di <code>aslam.gs</code>)
-            </label>
-            <input
-              type="text"
-              value={sheetsConfig.secretKey}
-              onChange={(e) =>
-                setSheetsConfig({ ...sheetsConfig, secretKey: e.target.value })
-              }
-              placeholder="aslam1478..."
-              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-            />
-          </div>
-
-          <div className="md:col-span-2 flex gap-1.5">
-            <button
-              onClick={() => runLiveDiagnosis()}
-              disabled={isTestingSheets}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-xs"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  isTestingSheets ? 'animate-spin' : ''
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="password"
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                placeholder="Masukkan Kode Akses Admin (min. 8 karakter)..."
+                aria-label="Kode Akses Admin"
+                className="flex-1 min-w-[240px] px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               />
-              {isTestingSheets ? 'Memeriksa...' : 'Tes Koneksi & Simpan'}
-            </button>
-          </div>
-        </div>
+              <button
+                type="submit"
+                disabled={isSubmittingAuth}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                {isSubmittingAuth
+                  ? 'Memverifikasi...'
+                  : authStatus?.requiresBootstrap
+                  ? 'Klaim & Aktifkan Sesi Admin'
+                  : 'Masuk sebagai Admin'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-emerald-50/80 border border-emerald-200 text-xs">
+              <div className="flex items-center gap-2 text-emerald-950 font-semibold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  Sesi Admin Terautentikasi •{' '}
+                  {authStatus.hasServerSheetsConfig
+                    ? `Endpoint Server Aktif (${authStatus.maskedUrl})`
+                    : 'URL Apps Script belum dikonfigurasi di server'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {isConnectedToSheets && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectToDemo}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] cursor-pointer"
+                  >
+                    <Unplug className="w-3 h-3" />
+                    Putuskan Koneksi (Mode Demo)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-[11px] cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  Keluar Sesi Admin
+                </button>
+              </div>
+            </div>
 
-        {/* Quick Switch Buttons between User's /exec URL and /dev URL */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => {
-                const next = {
-                  ...sheetsConfig,
-                  webAppUrl: DEFAULT_USER_WEBAPP_URL,
-                };
-                setSheetsConfig(next);
-                runLiveDiagnosis(next);
-              }}
-              className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold hover:bg-blue-100 cursor-pointer"
-            >
-              Gunakan URL Produksi (/exec): ...560siGMsWQ/exec
-            </button>
-            <button
-              onClick={() => {
-                const next = {
-                  ...sheetsConfig,
-                  webAppUrl: DEFAULT_USER_DEV_URL,
-                };
-                setSheetsConfig(next);
-                runLiveDiagnosis(next);
-              }}
-              className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold hover:bg-slate-200 cursor-pointer"
-            >
-              Cek URL Uji (/dev): ...MhPDTDdMz/dev
-            </button>
-            <button
-              onClick={() =>
-                setShowBrowserBridge((prev) => !prev)
-              }
-              className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
-            >
-              {showBrowserBridge
-                ? 'Tutup Jembatan Tab Browser'
-                : '⚡ Jembatan Tab Browser (Bypass Login Google)'}
-            </button>
-          </div>
-        </div>
+            {/* Form Input URL & Secret Key ke Server Memory */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-6">
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Google Apps Script Web App URL (Wajib{' '}
+                  <code className="text-blue-700">
+                    https://script.google.com/macros/s/.../exec
+                  </code>
+                  )
+                </label>
+                <input
+                  type="url"
+                  value={webAppUrlInput}
+                  onChange={(e) => setWebAppUrlInput(e.target.value)}
+                  placeholder={
+                    authStatus.maskedUrl ||
+                    'https://script.google.com/macros/s/.../exec'
+                  }
+                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
+                    isDevUrlActive
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
+                      : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
+                  }`}
+                />
+              </div>
 
-        {/* PANEL HASIL PEMERIKSAAN MENYELURUH (LIVE SERVER DIAGNOSIS) */}
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Secret Key (Properti Skrip <code>SECRET_KEY</code>)
+                </label>
+                <input
+                  type="password"
+                  value={secretKeyInput}
+                  onChange={(e) => setSecretKeyInput(e.target.value)}
+                  placeholder={
+                    authStatus.hasServerSheetsConfig
+                      ? '•••••••• (Sudah tersimpan di server)'
+                      : 'Masukkan SECRET_KEY...'
+                  }
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+              </div>
+
+              <div className="md:col-span-3 flex gap-1.5">
+                <button
+                  onClick={runLiveDiagnosisAndSave}
+                  disabled={isTestingSheets}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      isTestingSheets ? 'animate-spin' : ''
+                    }`}
+                  />
+                  {isTestingSheets
+                    ? 'Memeriksa...'
+                    : 'Tes Koneksi & Simpan di Server'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PANEL HASIL DIAGNOSIS SERVER */}
         {diagnosis && (
           <div
-            className={`p-4 rounded-xl border-2 space-y-3 ${
+            className={`p-4 rounded-xl border-2 space-y-2 ${
               diagnosis.ok
                 ? 'bg-emerald-50/90 border-emerald-400 text-emerald-950'
                 : 'bg-rose-50/90 border-rose-400 text-rose-950'
@@ -656,172 +707,12 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               <div className="space-y-1 flex-1">
                 <div className="text-xs font-extrabold uppercase tracking-wide">
                   {diagnosis.ok
-                    ? 'KONEKSI BERHASIL 100%'
-                    : 'HASIL PEMERIKSAAN MENYELURUH — PENYEBAB BELUM BISA KONEK:'}
+                    ? 'KONEKSI GOOGLE SHEETS BERHASIL'
+                    : 'DIAGNOSIS KONEKSI SERVER:'}
                 </div>
                 <p className="text-xs font-semibold leading-relaxed">
                   {diagnosis.message}
                 </p>
-              </div>
-            </div>
-
-            {!diagnosis.ok && (
-              <div className="bg-white/95 rounded-lg border border-rose-200 p-3.5 text-xs text-slate-800 space-y-2.5">
-                <div className="font-bold text-slate-900">
-                  3 Hal yang Ditemukan dari Tangkapan Layar{' '}
-                  <code>aslam.gs</code> &amp; URL Anda:
-                </div>
-                <ol className="list-decimal list-inside space-y-2 text-[11px] leading-relaxed">
-                  <li>
-                    <strong className="text-rose-700">
-                      Status Server URL Anda Saat Ini: HTTP 302 Redirect ke{' '}
-                      <code>accounts.google.com/ServiceLogin</code>
-                    </strong>
-                    <br />
-                    Saat aplikasi menghubungi URL{' '}
-                    <code>...560siGMsWQ/exec</code> maupun{' '}
-                    <code>...MhPDTDdMz/dev</code>, server Google menolak dan
-                    meminta Login Akun Google. Ini terjadi karena:
-                    <ul className="list-disc list-inside ml-4 mt-1 space-y-0.5 text-slate-700">
-                      <li>
-                        URL berakhiran <code>/dev</code> adalah link{' '}
-                        <em>Test Deployment</em> yang <strong>selalu</strong>{' '}
-                        dikunci Google hanya untuk tab browser pembuatnya. Wajib
-                        gunakan URL yang berakhiran <code>/exec</code>.
-                      </li>
-                      <li>
-                        Di Apps Script Anda, klik tombol biru{' '}
-                        <strong>Terapkan</strong> (kanan atas) &rarr;{' '}
-                        <strong>Kelola penerapan</strong> &rarr; klik ikon{' '}
-                        <strong>Pensil (Edit)</strong>. Pada bagian{' '}
-                        <strong>Siapa yang memiliki akses</strong>, pilih opsi{' '}
-                        <strong>paling bawah</strong> yaitu{' '}
-                        <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-bold rounded">
-                          Siapa saja
-                        </span>{' '}
-                        (<strong>JANGAN</strong> pilih{' '}
-                        <em>&ldquo;Hanya saya&rdquo;</em> dan{' '}
-                        <strong>JANGAN</strong> pilih{' '}
-                        <em>
-                          &ldquo;Siapa saja yang memiliki akun Google&rdquo;
-                        </em>
-                        ), lalu pilih <strong>Versi: Versi baru</strong> dan
-                        klik <strong>Terapkan</strong>.
-                      </li>
-                    </ul>
-                  </li>
-
-                  <li>
-                    <strong className="text-amber-800">
-                      Periksa <code>SECRET_KEY</code> di Baris ke-6{' '}
-                      <code>aslam.gs</code> Anda:
-                    </strong>
-                    <br />
-                    Di tangkapan layar Anda terlihat baris ke-6:{' '}
-                    <code className="bg-amber-100 px-1.5 py-0.5 rounded font-bold text-amber-950">
-                      const SECRET_KEY = &quot;aslam1478...&quot;;
-                    </code>{' '}
-                    dan baris ke-11:{' '}
-                    <code>if (params.key !== SECRET_KEY)</code>. Pastikan kotak{' '}
-                    <strong>Secret Key</strong> di atas diisi{' '}
-                    <strong>sama persis</strong> dengan isi tanda kutip pada
-                    baris ke-6 <code>aslam.gs</code> Anda.
-                  </li>
-
-                  <li>
-                    <strong className="text-blue-800">
-                      Pastikan Script Dibuka dari Dalam Google Sheets (Bukan
-                      Standalone):
-                    </strong>
-                    <br />
-                    Jika <code>aslam.gs</code> memakai{' '}
-                    <code>SpreadsheetApp.getActiveSpreadsheet()</code>, script
-                    tersebut harus dibuat dari menu{' '}
-                    <strong>Ekstensi &rarr; Apps Script</strong> di dalam file
-                    Google Sheets Anda (atau gunakan{' '}
-                    <code>
-                      SpreadsheetApp.openById(&quot;ID_SPREADSHEET_ANDA&quot;)
-                    </code>
-                    ).
-                  </li>
-                </ol>
-
-                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-indigo-800">
-                    Ingin langsung menarik data faktur sekarang juga lewat sesi
-                    login Chrome Anda?
-                  </span>
-                  <button
-                    onClick={() => setShowBrowserBridge(true)}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
-                  >
-                    Buka Jembatan Tab Browser &rarr;
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* JEMBATAN TAB BROWSER (BYPASS LOGIN GOOGLE VIA TAB CHROME USER) */}
-        {showBrowserBridge && (
-          <div className="p-4 rounded-xl bg-indigo-50/90 border-2 border-indigo-300 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-extrabold uppercase text-indigo-950">
-                  ⚡ Jembatan Tab Browser (Bypass Redirect Login Google)
-                </h3>
-                <p className="text-[11px] text-indigo-800">
-                  Karena Chrome Anda sudah login ke akun Google pemilik script,
-                  Anda bisa membuka link data langsung di tab baru lalu
-                  menempelkan JSON-nya di sini:
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={buildDirectBrowserTestUrl('listSheets')}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-indigo-300 text-indigo-800 text-xs font-bold hover:bg-indigo-100"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                1A. Buka Daftar Tab (listSheets) di Tab Baru
-              </a>
-
-              <a
-                href={buildDirectBrowserTestUrl('getData', activeSheetTab)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                1B. Buka Data Faktur Tab &ldquo;{activeSheetTab}&rdquo; di Tab
-                Baru
-              </a>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-[11px] font-bold text-indigo-950">
-                2. Salin (Ctrl+A lalu Ctrl+C) teks JSON yang muncul di tab baru
-                tersebut, lalu tempel di bawah ini:
-              </label>
-              <textarea
-                rows={3}
-                value={manualJsonText}
-                onChange={(e) => setManualJsonText(e.target.value)}
-                placeholder='Contoh: {"ok":true,"rows":[{"noFaktur":"12600060477","namaPelanggan":"PT. SURYA BUANA..."}]}'
-                className="w-full p-2.5 text-xs font-mono bg-white border border-indigo-300 rounded-lg"
-              />
-              <div className="flex justify-end">
-                <button
-                  onClick={handleManualJsonImport}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
-                >
-                  <ClipboardPaste className="w-3.5 h-3.5" />
-                  Muat Data JSON ke Aplikasi Sekarang
-                </button>
               </div>
             </div>
           </div>
@@ -1073,6 +964,7 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama PT atau kolektor..."
+              aria-label="Cari Master Pelanggan"
               className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-56"
             />
             <button
@@ -1143,18 +1035,36 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        onClick={() => {
-                          onSaveCustomers(
-                            customers.filter((item) => item.id !== c.id)
-                          );
-                          onNotify(`Pelanggan ${c.namaPelanggan} dihapus`);
-                        }}
-                        className="p-1.5 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
-                        title="Hapus Pelanggan"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteId === c.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => {
+                              onSaveCustomers(
+                                customers.filter((item) => item.id !== c.id)
+                              );
+                              setConfirmDeleteId(null);
+                              onNotify(`Pelanggan ${c.namaPelanggan} dihapus`);
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          className="p-1.5 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
+                          title="Hapus Pelanggan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -1164,76 +1074,40 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
         </div>
       </div>
 
-      {/* Modal Kode aslam.gs Anti-Gagal */}
-      {showScriptModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col p-5 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Kode Lengkap <code>aslam.gs</code> &amp; Panduan Deploy
-                  (&ldquo;Siapa saja&rdquo;)
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Pastikan saat Deploy di Apps Script, bagian &ldquo;Siapa yang
-                  memiliki akses&rdquo; dipilih &ldquo;Siapa saja&rdquo;
-                  (pilihan paling bawah).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={async () => {
-                    await copyTextSafe(RECOMMENDED_APPS_SCRIPT_CODE);
-                    onNotify('Kode aslam.gs berhasil disalin ke clipboard!');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Salin Kode aslam.gs
-                </button>
-                <button
-                  onClick={() => setShowScriptModal(false)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 cursor-pointer"
-                >
-                  Tutup
-                </button>
-              </div>
-            </div>
-            <pre className="flex-1 overflow-y-auto p-3.5 rounded-xl bg-slate-950 text-emerald-400 font-mono text-[11px] leading-relaxed select-all">
-              {RECOMMENDED_APPS_SCRIPT_CODE}
-            </pre>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Tambah/Edit Pelanggan */}
+      {/* MODAL EDIT / TAMBAH PELANGGAN */}
       {editingCustomer && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveCustomerForm}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg p-5 space-y-4"
-          >
-            <h3 className="text-base font-bold text-slate-900">
-              {editingCustomer.namaPelanggan
-                ? 'Edit Master Pelanggan'
-                : 'Tambah Pelanggan Baru'}
-            </h3>
-            <div className="space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">
+                {customers.some((c) => c.id === editingCustomer.id)
+                  ? 'Edit Master Pelanggan'
+                  : 'Tambah Master Pelanggan Baru'}
+              </h3>
+              <button
+                onClick={() => setEditingCustomer(null)}
+                className="text-xs text-slate-400 hover:text-white cursor-pointer"
+              >
+                Tutup ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCustomerForm} className="p-5 space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nama PT / Pelanggan
+                  Nama Perusahaan / Pelanggan (PT / CV / Toko)
                 </label>
                 <input
                   type="text"
                   required
                   value={formNama}
                   onChange={(e) => setFormNama(e.target.value)}
-                  placeholder="PT. CONTOH MAKMUR JAYA"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  placeholder="PT. SURYA BUANA SENTOSA"
+                  className="w-full px-3 py-2 text-xs font-bold uppercase border border-slate-300 rounded-lg"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Kolektor Default
@@ -1241,58 +1115,46 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                   <select
                     value={formKolektor}
                     onChange={(e) => setFormKolektor(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   >
-                    {DEFAULT_COLLECTORS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
+                    {DEFAULT_COLLECTORS.map((col) => (
+                      <option key={col} value={col}>
+                        {col}
                       </option>
                     ))}
                   </select>
                 </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Mode TF
+                    Metode Tukar Faktur
                   </label>
                   <select
                     value={formMetodeTF}
                     onChange={(e) =>
                       setFormMetodeTF(e.target.value as MetodeTF)
                     }
-                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   >
-                    <option value="TF Kolektor">TF Kolektor</option>
-                    <option value="TF Online">TF Online</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Aturan Kwitansi
-                  </label>
-                  <select
-                    value={formAturanKwitansi}
-                    onChange={(e) =>
-                      setFormAturanKwitansi(e.target.value as AturanKwitansi)
-                    }
-                    className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
-                  >
-                    <option value="Gabung">Gabung</option>
-                    <option value="Pisah">Pisah (1-on-1)</option>
-                    <option value="Tidak Wajib">Tidak Wajib</option>
+                    <option value="TF Kolektor">TF Kolektor (Fisik)</option>
+                    <option value="TF Online">
+                      TF Online (Email / Portal)
+                    </option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Hari Tukar Faktur
+                    Hari Tukar Faktur (Pisah Koma)
                   </label>
                   <input
                     type="text"
                     value={formHariTF}
                     onChange={(e) => setFormHariTF(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    placeholder="Selasa, Kamis"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   />
                 </div>
                 <div>
@@ -1303,12 +1165,13 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                     type="text"
                     value={formJamTF}
                     onChange={(e) => setFormJamTF(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    placeholder="09:00 - 14:30"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     TOP (Hari)
@@ -1316,46 +1179,200 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                   <input
                     type="number"
                     value={formTopHari}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setFormTopHari(v);
-                      setFormDefaultSyarat(v === 0 ? 'C.O.D' : `Net ${v}`);
-                    }}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    onChange={(e) => setFormTopHari(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Email / Portal TF Online
+                    Label Syarat
                   </label>
                   <input
                     type="text"
-                    value={formKontak}
-                    onChange={(e) => setFormKontak(e.target.value)}
-                    placeholder="finance@pelanggan.co.id"
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                    value={formDefaultSyarat}
+                    onChange={(e) => setFormDefaultSyarat(e.target.value)}
+                    placeholder="Net 30"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Aturan Kwitansi
+                  </label>
+                  <select
+                    value={formAturanKwitansi}
+                    onChange={(e) =>
+                      setFormAturanKwitansi(e.target.value as AturanKwitansi)
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  >
+                    <option value="Gabung">Gabung (1 Kwitansi)</option>
+                    <option value="Pisah">Pisah per Faktur</option>
+                    <option value="Tidak Wajib">Tanpa Kwitansi</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Email / Portal TF Online (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={formKontak}
+                  onChange={(e) => setFormKontak(e.target.value)}
+                  placeholder="ap-portal@perusahaan.co.id"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCustomer(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Simpan Pelanggan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PANDUAN DEPLOY CLOUDFLARE PAGES */}
+      {showCloudflareModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">
+                  Panduan Deploy ke Cloudflare Pages (dash.cloudflare.com)
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  Proyek ini sudah dilengkapi Cloudflare Pages Function (
+                  <code>functions/api/[[route]].ts</code>) &amp;{' '}
+                  <code>wrangler.toml</code>.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowCloudflareModal(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
+              >
+                Tutup ✕
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700 leading-relaxed">
+              <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950">
+                <strong>Arsitektur Siap Cloudflare Edge:</strong> Seluruh rute
+                backend (<code>/api/auth/*</code>, <code>/api/sheets-config</code>,
+                dan <code>/api/sheets-proxy</code>) berjalan otomatis sebagai{' '}
+                <strong>Cloudflare Pages Functions</strong> tanpa memerlukan
+                server VPS tambahan.
+              </div>
+
+              <ol className="list-decimal list-inside space-y-3 font-medium text-slate-800">
+                <li>
+                  <strong>Buka Dashboard Cloudflare:</strong> Masuk ke{' '}
+                  <code className="bg-slate-100 px-1.5 py-0.5 rounded">
+                    https://dash.cloudflare.com/
+                  </code>{' '}
+                  &rarr; pilih menu <strong>Workers &amp; Pages</strong> &rarr;
+                  klik <strong>Create</strong> &rarr; tab <strong>Pages</strong>{' '}
+                  &rarr; <strong>Connect to Git</strong> (atau unggah dengan{' '}
+                  <code>npx wrangler pages deploy dist</code>).
+                </li>
+                <li>
+                  <strong>Konfigurasi Build Settings:</strong>
+                  <ul className="list-disc list-inside ml-4 mt-1 space-y-1 text-slate-600 font-normal">
+                    <li>
+                      Framework preset: <strong>Vite</strong>
+                    </li>
+                    <li>
+                      Build command: <code>npm run build</code>
+                    </li>
+                    <li>
+                      Build output directory: <code>dist</code>
+                    </li>
+                  </ul>
+                </li>
+                <li>
+                  <strong>
+                    Tambahkan Environment Variables (Settings &rarr; Environment
+                    variables):
+                  </strong>
+                  <ul className="list-disc list-inside ml-4 mt-1 space-y-1 text-slate-600 font-normal">
+                    <li>
+                      <code>AR_ADMIN_PASSCODE</code>: Kode akses login Admin AR
+                      (minimal 8 karakter).
+                    </li>
+                    <li>
+                      <code>SHEETS_WEBAPP_URL</code>: URL Google Apps Script
+                      produksi yang berakhiran <code>/exec</code>.
+                    </li>
+                    <li>
+                      <code>SHEETS_SECRET_KEY</code>: Kunci rahasia yang sama
+                      dengan <code>SECRET_KEY</code> di Script Properties Apps
+                      Script.
+                    </li>
+                  </ul>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KODE APPS SCRIPT (CODE.GS) */}
+      {showScriptModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[88vh]">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">
+                  Kode Produksi Google Apps Script (File:{' '}
+                  <code>/apps-script/Code.gs</code>)
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  Menggunakan <code>PropertiesService</code> (tanpa hardcode
+                  kunci), <code>LockService</code> anti-bentrok nomor, dan
+                  validasi baris <code>assertRowMatchesInvoice</code>.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={async () => {
+                    await copyTextSafe(PRODUCTION_APPS_SCRIPT_REFERENCE);
+                    onNotify('Ringkasan kode Apps Script berhasil disalin!');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin Kode
+                </button>
+                <button
+                  onClick={() => setShowScriptModal(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
+                >
+                  Tutup ✕
+                </button>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingCustomer(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 rounded-lg cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                Simpan Pelanggan
-              </button>
+            <div className="p-4 overflow-y-auto bg-slate-950 text-slate-100 font-mono text-[11px] leading-relaxed">
+              <pre className="whitespace-pre-wrap">
+                {PRODUCTION_APPS_SCRIPT_REFERENCE}
+              </pre>
             </div>
-          </form>
+          </div>
         </div>
       )}
     </div>

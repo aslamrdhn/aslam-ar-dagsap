@@ -23,6 +23,7 @@ export interface GeneratePdfBundleParams {
   namaPelanggan: string;
   noTandaTerima: string;
   keteranganTT?: string;
+  untukPembayaranKwitansi?: string;
   aturanKwitansi: AturanKwitansi;
   daftarNoKwitansi: string[];
   invoices: InvoiceRecord[];
@@ -71,6 +72,7 @@ export async function generateMergedPdfBundle(
     namaPelanggan,
     noTandaTerima,
     keteranganTT,
+    untukPembayaranKwitansi,
     aturanKwitansi,
     daftarNoKwitansi,
     invoices,
@@ -342,7 +344,7 @@ export async function generateMergedPdfBundle(
       });
 
       currentY -= rowH + 2;
-      const totalNominal = invoices.reduce((s, i) => s + i.nominal, 0);
+      const pageNominal = chunkInvoices.reduce((s, i) => s + i.nominal, 0);
       page.drawRectangle({
         x: tableLeft,
         y: currentY,
@@ -352,14 +354,14 @@ export async function generateMergedPdfBundle(
         borderWidth: 1,
       });
 
-      page.drawText('TOTAL :', {
-        x: tableLeft + colNoW + colTglW + colFakW - 55,
+      page.drawText(chunks.length > 1 ? `TOTAL HAL ${chunkIdx + 1} :` : 'TOTAL :', {
+        x: tableLeft + colNoW + colTglW + colFakW - 75,
         y: currentY + 6,
         size: 9.5,
         font: fontBold,
       });
 
-      const totalStr = safeText(formatRupiah(totalNominal));
+      const totalStr = safeText(formatRupiah(pageNominal));
       const totalW = fontBold.widthOfTextAtSize(totalStr, 10);
       page.drawText(totalStr, {
         x: tableLeft + tableWidth - totalW - 8,
@@ -501,7 +503,12 @@ export async function generateMergedPdfBundle(
       size: 9.5,
       font: fontRegular,
     });
-    const bayarText = `Pembayaran Invoice / Faktur No. : ${daftarNoFaktur}`;
+    const bayarText =
+      untukPembayaranKwitansi?.trim()
+        ? aturanKwitansi === 'Pisah'
+          ? `${untukPembayaranKwitansi.trim()} (Faktur: ${daftarNoFaktur})`
+          : untukPembayaranKwitansi.trim()
+        : `Pembayaran Invoice / Faktur No. : ${daftarNoFaktur}`;
     const bayarLines = splitTextToLines(bayarText, 64);
     bayarLines.forEach((line, idx) => {
       page.drawText(safeText(idx === 0 ? `:  ${line}` : `   ${line}`), {

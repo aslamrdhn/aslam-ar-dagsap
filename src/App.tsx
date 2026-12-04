@@ -8,6 +8,7 @@ import {
   Info,
   Link2,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import {
   InvoiceRecord,
@@ -21,7 +22,8 @@ import {
   DEFAULT_SETTINGS,
 } from './demoData';
 import {
-  getSheetsConfig,
+  ServerAuthStatus,
+  fetchServerAuthStatus,
   fetchSheetTabList,
   fetchSheetInvoices,
   fetchSheetMasterCustomers,
@@ -45,16 +47,87 @@ interface ToastState {
   type: 'success' | 'error' | 'info';
 }
 
+function isValidInvoiceArray(val: unknown): val is InvoiceRecord[] {
+  return (
+    Array.isArray(val) &&
+    val.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as InvoiceRecord).id === 'string' &&
+        typeof (item as InvoiceRecord).noFaktur === 'string' &&
+        typeof (item as InvoiceRecord).namaPelanggan === 'string'
+    )
+  );
+}
+
+function isValidCustomerArray(val: unknown): val is CustomerMaster[] {
+  return (
+    Array.isArray(val) &&
+    val.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as CustomerMaster).id === 'string' &&
+        typeof (item as CustomerMaster).namaPelanggan === 'string' &&
+        Array.isArray((item as CustomerMaster).hariTF)
+    )
+  );
+}
+
+class WorkspaceErrorBoundary extends React.Component<
+  { onResetLocalData: () => void; children: React.ReactNode },
+  { hasError: boolean; errorMessage: string }
+> {
+  constructor(props: {
+    onResetLocalData: () => void;
+    children: React.ReactNode;
+  }) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Terjadi kesalahan render data lokal.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-6 max-w-lg mx-auto mt-10 bg-white rounded-2xl border-2 border-rose-300 shadow-lg space-y-4 text-center">
+          <div className="text-sm font-bold text-rose-900">
+            Data Lokal Tidak Valid / Korup
+          </div>
+          <p className="text-xs text-slate-600">{this.state.errorMessage}</p>
+          <button
+            onClick={() => {
+              this.props.onResetLocalData();
+              this.setState({ hasError: false, errorMessage: '' });
+            }}
+            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
+          >
+            Pulihkan Data Default Aplikasi
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTopTab>('faktur');
 
-  // LocalStorage-backed state (instant, non-blocking)
+  // Validated LocalStorage-backed state
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => {
     try {
       const raw = localStorage.getItem(LS_INVOICES_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (isValidInvoiceArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
       // fallback
@@ -67,7 +140,7 @@ export function App() {
       const raw = localStorage.getItem(LS_CUSTOMERS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (isValidCustomerArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
       // fallback
@@ -79,7 +152,17 @@ export function App() {
     try {
       const raw = localStorage.getItem(LS_SETTINGS_KEY);
       if (raw) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            ...DEFAULT_SETTINGS,
+            ...parsed,
+            printerKalibrasi: {
+              ...DEFAULT_SETTINGS.printerKalibrasi,
+              ...(parsed.printerKalibrasi || {}),
+            },
+          };
+        }
       }
     } catch {
       // fallback
@@ -106,10 +189,9 @@ export function App() {
   });
 
   const [isLoadingSheets, setIsLoadingSheets] = useState(false);
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
-    const cfg = getSheetsConfig();
-    return !cfg.webAppUrl;
-  });
+  // Start in Demo Mode until Admin authenticates (fixes S2: never auto-pull Sheets without login)
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
+  const [authStatus, setAuthStatus] = useState<ServerAuthStatus | null>(null);
 
   // Selected invoices for Print & Actions
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>(() =>
@@ -129,6 +211,13 @@ export function App() {
     },
     []
   );
+
+  // Check server auth status on mount (does NOT pull Google Sheets data before login)
+  useEffect(() => {
+    fetchServerAuthStatus().then((st) => {
+      setAuthStatus(st);
+    });
+  }, []);
 
   // Persist to localStorage automatically
   useEffect(() => {
@@ -171,15 +260,9 @@ export function App() {
     }
   }, [activeSheetTab]);
 
-  // Pull tab data from Google Sheets
+  // Pull tab data from Google Sheets (requires authenticated Admin session)
   const loadTabFromGoogleSheets = useCallback(
     async (targetTab?: string, silentOnDemoFallback = false) => {
-      const cfg = getSheetsConfig();
-      if (!cfg.webAppUrl.trim()) {
-        setIsDemoMode(true);
-        return;
-      }
-
       setIsLoadingSheets(true);
       try {
         let currentTab = targetTab || activeSheetTab;
@@ -193,9 +276,9 @@ export function App() {
         }
 
         const fetchedInvoices = await fetchSheetInvoices(currentTab);
-        if (fetchedInvoices.length > 0) {
-          setInvoices(fetchedInvoices);
-        }
+        // D6 Fix: Always update invoices even when the newly selected tab is empty ([])
+        setInvoices(fetchedInvoices);
+        setSelectedInvoiceIds(fetchedInvoices.slice(0, 2).map((i) => i.id));
         setIsDemoMode(false);
 
         const fetchedMaster = await fetchSheetMasterCustomers().catch(() => []);
@@ -213,10 +296,7 @@ export function App() {
         const msg = err instanceof Error ? err.message : String(err);
         setIsDemoMode(true);
         if (!silentOnDemoFallback) {
-          showToast(
-            `Mode Demo Aktif (${msg.slice(0, 110)})`,
-            'info'
-          );
+          showToast(`Mode Demo Aktif (${msg.slice(0, 110)})`, 'info');
         }
       } finally {
         setIsLoadingSheets(false);
@@ -225,19 +305,9 @@ export function App() {
     [activeSheetTab, showToast]
   );
 
-  // Attempt initial sync on mount (silent fallback to Demo Mode if Apps Script isn't authorized yet)
-  useEffect(() => {
-    const cfg = getSheetsConfig();
-    if (cfg.webAppUrl) {
-      loadTabFromGoogleSheets(undefined, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleSelectSheetTab = async (tabName: string) => {
     setActiveSheetTab(tabName);
-    const cfg = getSheetsConfig();
-    if (cfg.webAppUrl && !isDemoMode) {
+    if (!isDemoMode && authStatus?.authenticated) {
       await loadTabFromGoogleSheets(tabName, false);
     } else {
       showToast(`Tab aktif diubah ke "${tabName}" (Mode Demo Lokal)`, 'info');
@@ -246,11 +316,14 @@ export function App() {
 
   // Add / Paste invoices + appendRows to Google Sheets if connected
   const handleAddInvoices = async (newItems: InvoiceRecord[]) => {
-    setInvoices((prev) => [...newItems, ...prev]);
+    const taggedItems = newItems.map((item) => ({
+      ...item,
+      sheetName: item.sheetName || activeSheetTab,
+    }));
+    setInvoices((prev) => [...taggedItems, ...prev]);
 
-    const cfg = getSheetsConfig();
-    if (cfg.webAppUrl && !isDemoMode) {
-      const res = await appendRowsToSheets(activeSheetTab, newItems);
+    if (!isDemoMode && authStatus?.authenticated) {
+      const res = await appendRowsToSheets(activeSheetTab, taggedItems);
       if (res.ok) {
         showToast(res.message, 'success');
       } else {
@@ -262,15 +335,20 @@ export function App() {
     }
   };
 
-  // Update invoices + writeBack to Google Sheets
+  // D1 & D6 Fix: Merge partial or full invoice updates by ID (never drop untouched invoices)
+  // and route writeBack updates to each invoice's originating sheetName
   const handleUpdateInvoicesAndWriteBack = async (
     updatedList: InvoiceRecord[],
     sheetUpdates: SheetWriteBackUpdate[]
   ) => {
-    setInvoices(updatedList);
+    const byId = new Map(updatedList.map((i) => [i.id, i]));
+    setInvoices((prev) => prev.map((i) => byId.get(i.id) ?? i));
 
-    const cfg = getSheetsConfig();
-    if (cfg.webAppUrl && !isDemoMode && sheetUpdates.length > 0) {
+    if (
+      !isDemoMode &&
+      authStatus?.authenticated &&
+      sheetUpdates.length > 0
+    ) {
       const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
       if (res.ok) {
         showToast(res.message, 'success');
@@ -288,29 +366,36 @@ export function App() {
     updatedInvoices: InvoiceRecord[],
     nextSettings: AppSettings,
     sheetUpdates: SheetWriteBackUpdate[]
-  ) => {
-    setInvoices(updatedInvoices);
+  ): Promise<boolean> => {
+    const byId = new Map(updatedInvoices.map((i) => [i.id, i]));
+    setInvoices((prev) => prev.map((i) => byId.get(i.id) ?? i));
     setSettings(nextSettings);
 
-    const cfg = getSheetsConfig();
-    if (cfg.webAppUrl && !isDemoMode && sheetUpdates.length > 0) {
+    if (
+      !isDemoMode &&
+      authStatus?.authenticated &&
+      sheetUpdates.length > 0
+    ) {
       const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
       if (res.ok) {
         showToast(
           `Nomor Kwitansi & Nominal berhasil disimpan ke Google Sheets (${sheetUpdates.length} baris)`,
           'success'
         );
+        return true;
       } else {
         showToast(
           `Nomor Kwitansi dikunci lokal (Gagal simpan ke Sheets: ${res.message})`,
-          'info'
+          'error'
         );
+        return false;
       }
     } else {
       showToast(
         `Nomor Kwitansi berhasil dikunci (${sheetUpdates.length} faktur)`,
         'success'
       );
+      return true;
     }
   };
 
@@ -319,15 +404,18 @@ export function App() {
     invoiceId: string,
     newNominal: number
   ) => {
+    if (!Number.isFinite(newNominal) || newNominal <= 0) {
+      showToast('Nominal faktur harus lebih besar dari Rp 0', 'error');
+      return;
+    }
     const target = invoices.find((i) => i.id === invoiceId);
     if (!target) return;
 
-    const updated = invoices.map((inv) =>
-      inv.id === invoiceId ? { ...inv, nominal: newNominal } : inv
-    );
-    await handleUpdateInvoicesAndWriteBack(updated, [
+    const updatedItem: InvoiceRecord = { ...target, nominal: newNominal };
+    await handleUpdateInvoicesAndWriteBack([updatedItem], [
       {
         rowIndex: target.rowIndex,
+        sheetName: target.sheetName || activeSheetTab,
         noFaktur: target.noFaktur,
         nominal: newNominal,
       },
@@ -358,7 +446,8 @@ export function App() {
           <div className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
             <span>
-              <strong>Mode Demo</strong> — Sambungkan Google Sheets di menu{' '}
+              <strong>Mode Demo</strong> — Login Admin &amp; Sambungkan Google
+              Sheets di menu{' '}
               <button
                 onClick={() => setActiveTab('pengaturan')}
                 className="underline font-bold hover:text-blue-700 cursor-pointer"
@@ -369,9 +458,10 @@ export function App() {
           </div>
           <button
             onClick={() => setActiveTab('pengaturan')}
-            className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 cursor-pointer"
           >
-            Konfigurasi Sheets →
+            <Lock className="w-3 h-3" />
+            Login Admin &amp; Konfigurasi Sheets →
           </button>
         </div>
       )}
@@ -394,7 +484,8 @@ export function App() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 hidden md:block">
-                Kontrol Faktur Google Sheets • Generator Epson LX-300+II • Gabung PDF
+                Kontrol Faktur Google Sheets • Generator Epson LX-300+II • Gabung
+                PDF
               </p>
             </div>
           </div>
@@ -482,90 +573,94 @@ export function App() {
 
       {/* MAIN WORKSPACE */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4">
-        {activeTab === 'faktur' && (
-          <DataFakturModule
-            invoices={invoices}
-            customers={customers}
-            settings={settings}
-            sheetTabs={sheetTabs}
-            activeSheetTab={activeSheetTab}
-            isLoadingSheet={isLoadingSheets}
-            onSelectSheetTab={handleSelectSheetTab}
-            onRefreshSheet={() =>
-              loadTabFromGoogleSheets(activeSheetTab, false)
-            }
-            onAddInvoices={handleAddInvoices}
-            onUpdateInvoicesAndWriteBack={handleUpdateInvoicesAndWriteBack}
-            onSendToPrint={(ids) => {
-              setSelectedInvoiceIds(ids);
-              setActiveTab('cetak');
-            }}
-            onSelectInvoice={(inv) => {
-              setSelectedInvoiceIds([inv.id]);
-            }}
-            onNotify={(msg) => showToast(msg, 'success')}
-          />
-        )}
+        <WorkspaceErrorBoundary onResetLocalData={handleResetDemo}>
+          {activeTab === 'faktur' && (
+            <DataFakturModule
+              invoices={invoices}
+              customers={customers}
+              settings={settings}
+              sheetTabs={sheetTabs}
+              activeSheetTab={activeSheetTab}
+              isLoadingSheet={isLoadingSheets}
+              onSelectSheetTab={handleSelectSheetTab}
+              onRefreshSheet={() =>
+                loadTabFromGoogleSheets(activeSheetTab, false)
+              }
+              onAddInvoices={handleAddInvoices}
+              onUpdateInvoicesAndWriteBack={handleUpdateInvoicesAndWriteBack}
+              onSendToPrint={(ids) => {
+                setSelectedInvoiceIds(ids);
+                setActiveTab('cetak');
+              }}
+              onSelectInvoice={(inv) => {
+                setSelectedInvoiceIds([inv.id]);
+              }}
+              onNotify={(msg) => showToast(msg, 'success')}
+            />
+          )}
 
-        {activeTab === 'cetak' && (
-          <GeneratorModule
-            invoices={invoices}
-            customers={customers}
-            selectedInvoiceIds={selectedInvoiceIds}
-            onSelectBatch={setSelectedInvoiceIds}
-            settings={settings}
-            onUpdateSettings={setSettings}
-            onCommitPrintNumbersAndWriteBack={
-              handleCommitPrintNumbersAndWriteBack
-            }
-            onUpdateNominalInline={handleUpdateNominalInline}
-            onNotify={(msg) => showToast(msg, 'success')}
-          />
-        )}
+          {activeTab === 'cetak' && (
+            <GeneratorModule
+              invoices={invoices}
+              customers={customers}
+              selectedInvoiceIds={selectedInvoiceIds}
+              onSelectBatch={setSelectedInvoiceIds}
+              settings={settings}
+              onUpdateSettings={setSettings}
+              isConnectedToSheets={!isDemoMode && !!authStatus?.authenticated}
+              onCommitPrintNumbersAndWriteBack={
+                handleCommitPrintNumbersAndWriteBack
+              }
+              onUpdateNominalInline={handleUpdateNominalInline}
+              onNotify={(msg) => showToast(msg, 'success')}
+            />
+          )}
 
-        {activeTab === 'pengaturan' && (
-          <MasterSettingsModule
-            customers={customers}
-            onSaveCustomers={setCustomers}
-            settings={settings}
-            onUpdateSettings={setSettings}
-            invoices={invoices}
-            activeSheetTab={activeSheetTab}
-            isConnectedToSheets={!isDemoMode}
-            onSwitchToDemoMode={() => {
-              setIsDemoMode(true);
-              showToast('Mode Demo Lokal diaktifkan', 'info');
-            }}
-            onRestoreBackup={(data) => {
-              setInvoices(data.invoices);
-              setCustomers(data.customers);
-              setSettings(data.settings);
-              showToast('Data backup JSON berhasil dipulihkan!', 'success');
-            }}
-            onManualImportFromTab={(payload) => {
-              if (payload.sheets && payload.sheets.length > 0) {
-                setSheetTabs(payload.sheets);
-                setActiveSheetTab(payload.sheets[0]);
-              }
-              if (payload.invoices && payload.invoices.length > 0) {
-                setInvoices(payload.invoices);
-                setIsDemoMode(false);
-                setActiveTab('faktur');
-              }
-            }}
-            onResetDemo={handleResetDemo}
-            onSheetsConnected={async (tabs) => {
-              if (tabs.length > 0) {
-                setSheetTabs(tabs);
-                setActiveSheetTab(tabs[0]);
-                await loadTabFromGoogleSheets(tabs[0], false);
-              } else {
-                await loadTabFromGoogleSheets(activeSheetTab, false);
-              }
-            }}
-            onNotify={(msg) => showToast(msg, 'success')}
-          />
-        )}
+          {activeTab === 'pengaturan' && (
+            <MasterSettingsModule
+              customers={customers}
+              onSaveCustomers={setCustomers}
+              settings={settings}
+              onUpdateSettings={setSettings}
+              invoices={invoices}
+              activeSheetTab={activeSheetTab}
+              isConnectedToSheets={!isDemoMode && !!authStatus?.authenticated}
+              authStatus={authStatus}
+              onAuthStatusChanged={setAuthStatus}
+              onSwitchToDemoMode={() => {
+                setIsDemoMode(true);
+                showToast('Mode Demo Lokal diaktifkan', 'info');
+              }}
+              onRestoreBackup={(data) => {
+                if (
+                  isValidInvoiceArray(data.invoices) &&
+                  isValidCustomerArray(data.customers)
+                ) {
+                  setInvoices(data.invoices);
+                  setCustomers(data.customers);
+                  setSettings({
+                    ...DEFAULT_SETTINGS,
+                    ...(data.settings || {}),
+                  });
+                  showToast('Data backup JSON berhasil dipulihkan!', 'success');
+                } else {
+                  showToast('Struktur data di file backup tidak valid', 'error');
+                }
+              }}
+              onResetDemo={handleResetDemo}
+              onSheetsConnected={async (tabs) => {
+                if (tabs.length > 0) {
+                  setSheetTabs(tabs);
+                  setActiveSheetTab(tabs[0]);
+                  await loadTabFromGoogleSheets(tabs[0], false);
+                } else {
+                  await loadTabFromGoogleSheets(activeSheetTab, false);
+                }
+              }}
+              onNotify={(msg) => showToast(msg, 'success')}
+            />
+          )}
+        </WorkspaceErrorBoundary>
       </main>
 
       {/* TOAST NOTIFICATIONS */}

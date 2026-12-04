@@ -8,6 +8,7 @@ import {
   Trash2,
   Check,
   X,
+  AlertTriangle,
 } from 'lucide-react';
 import { AsalLokasi, CustomerMaster, InvoiceRecord, TipeKegiatan } from '../types';
 import { formatRupiah, getInfoHariIni } from '../utils/terbilang';
@@ -29,6 +30,7 @@ interface IntakeModuleProps {
 interface ParsedRow {
   rawLine: string;
   tglFaktur: string;
+  hasInvalidDate: boolean;
   noFaktur: string;
   namaPelanggan: string;
   nominal: number;
@@ -42,8 +44,16 @@ interface ParsedRow {
 
 const SAMPLE_PASTE_TSV = `26/11/2026\t12600060477\tPT. SURYA BUANA LESTARIJAYA\t857.100\tSentul
 28/11/2026\t12600088101\tPT. HERO SUPERMARKET TBK\tRp9.636.454\tGW
-28/11/2026\t12600088102\tPT. BUMI BERKAH BOGA\tRp 618,368.03\tGW
+05-Des-26\t12600088102\tPT. BUMI BERKAH BOGA\tRp 618,368.03\tGW
 2026-11-28\t12600088103\tABBASY MART\t1,375,400\tSentul`;
+
+function normalizeCompanyName(name: string): string {
+  return (name || '')
+    .toUpperCase()
+    .replace(/\b(PT|CV|UD|TBK|PERSERO)\b\.?/g, ' ')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+}
 
 export const IntakeModule: React.FC<IntakeModuleProps> = ({
   invoices,
@@ -75,16 +85,16 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     return s;
   }, [invoices]);
 
+  // Pencocokan nama pelanggan presisi (exact match atau normalized core company name match)
   const findCustomerMatch = (name: string): CustomerMaster | undefined => {
     const q = (name || '').toUpperCase().trim();
     if (!q) return undefined;
     const exact = customers.find((c) => c.namaPelanggan.toUpperCase().trim() === q);
     if (exact) return exact;
-    return customers.find(
-      (c) =>
-        c.namaPelanggan.toUpperCase().includes(q) ||
-        q.includes(c.namaPelanggan.toUpperCase())
-    );
+
+    const normQ = normalizeCompanyName(q);
+    if (!normQ) return undefined;
+    return customers.find((c) => normalizeCompanyName(c.namaPelanggan) === normQ);
   };
 
   const parsedRows: ParsedRow[] = useMemo(() => {
@@ -105,23 +115,35 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
         : line.split(/[;|]/).map((c) => c.trim());
 
       let tglFaktur = ymd;
+      let hasInvalidDate = false;
       let noFaktur = '';
       let namaPelanggan = '';
       let nominal = 0;
       let asalLokasi: AsalLokasi = defaultAsal;
 
       if (cols.length >= 4) {
-        const col0IsDate = /\d{1,4}[\/\-]\d{1,2}[\/\-]\d{1,4}/.test(cols[0]);
-        if (col0IsDate) {
-          tglFaktur = parseSheetDate(cols[0], ymd);
+        const parsedCol0Date = parseSheetDate(cols[0], '');
+        const parsedCol1Date = parseSheetDate(cols[1], '');
+
+        if (parsedCol0Date) {
+          tglFaktur = parsedCol0Date;
           noFaktur = cols[1].replace(/\s+/g, '');
           namaPelanggan = cols[2];
           nominal = parseSheetNumber(cols[3]);
           if (cols[4] && /gw/i.test(cols[4])) asalLokasi = 'GW';
           else if (cols[4] && /sentul/i.test(cols[4])) asalLokasi = 'Sentul';
-        } else {
+        } else if (parsedCol1Date) {
           noFaktur = cols[0].replace(/\s+/g, '');
-          tglFaktur = parseSheetDate(cols[1], ymd);
+          tglFaktur = parsedCol1Date;
+          namaPelanggan = cols[2];
+          nominal = parseSheetNumber(cols[3]);
+          if (cols[4] && /gw/i.test(cols[4])) asalLokasi = 'GW';
+          else if (cols[4] && /sentul/i.test(cols[4])) asalLokasi = 'Sentul';
+        } else {
+          // Format tanggal tidak dikenali: tandai peringatan
+          hasInvalidDate = true;
+          tglFaktur = ymd;
+          noFaktur = cols[1].replace(/\s+/g, '');
           namaPelanggan = cols[2];
           nominal = parseSheetNumber(cols[3]);
         }
@@ -152,6 +174,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
       results.push({
         rawLine: line,
         tglFaktur,
+        hasInvalidDate,
         noFaktur,
         namaPelanggan: matched ? matched.namaPelanggan : namaPelanggan.toUpperCase(),
         nominal,
@@ -168,7 +191,14 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
   }, [rawPaste, ymd, defaultAsal, existingIds, customers, collectors]);
 
   const validRows = useMemo(
-    () => parsedRows.filter((r) => !r.isDuplicateInDb && !r.isDuplicateInPaste && r.noFaktur),
+    () =>
+      parsedRows.filter(
+        (r) =>
+          !r.isDuplicateInDb &&
+          !r.isDuplicateInPaste &&
+          !r.hasInvalidDate &&
+          Boolean(r.noFaktur)
+      ),
     [parsedRows]
   );
 
@@ -177,7 +207,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     const nowIso = new Date().toISOString();
     const records: InvoiceRecord[] = validRows.map((r, idx) => {
       const cust = r.matchedCustomer;
-      const cleanId = `${sanitizeInvoiceId(r.noFaktur)}_${Date.now()}_${idx}`;
+      const cleanId = `${sanitizeInvoiceId(r.noFaktur)}_${activeSheetName}_${Date.now()}_${idx}`;
       return {
         id: cleanId,
         sheetName: activeSheetName,
@@ -187,11 +217,12 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
         customerId: cust?.id,
         nominal: r.nominal,
         asalLokasi: r.asalLokasi,
-        verifikasiPajak: true,
+        // Faktur baru masuk belum diverifikasi pajak/dokumen fisiknya
+        verifikasiPajak: false,
         cekDokumen: {
-          siAsli: true,
+          siAsli: false,
           siCopy: false,
-          doAsli: true,
+          doAsli: false,
           doCopy: false,
           po: false,
           btb: false,
@@ -239,7 +270,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
     if (!manNoFaktur.trim() || !manPelanggan.trim() || manualIsDuplicate) return;
 
     const matched = findCustomerMatch(manPelanggan);
-    const cleanId = `${sanitizeInvoiceId(manNoFaktur.trim())}_${Date.now()}`;
+    const cleanId = `${sanitizeInvoiceId(manNoFaktur.trim())}_${activeSheetName}_${Date.now()}`;
     const nominalNum = parseSheetNumber(manNominal);
 
     const newRecord: InvoiceRecord = {
@@ -251,11 +282,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
       customerId: matched?.id,
       nominal: nominalNum,
       asalLokasi: manAsal,
-      verifikasiPajak: true,
+      verifikasiPajak: false,
       cekDokumen: {
-        siAsli: true,
+        siAsli: false,
         siCopy: false,
-        doAsli: true,
+        doAsli: false,
         doCopy: false,
         po: false,
         btb: false,
@@ -322,6 +353,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Tutup modal"
               className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg"
             >
               <X className="w-5 h-5" />
@@ -338,6 +370,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </span>
             <div className="flex items-center gap-2">
               <select
+                aria-label="Pilih asal lokasi default"
                 value={defaultAsal}
                 onChange={(e) => setDefaultAsal(e.target.value as AsalLokasi)}
                 className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-md font-semibold"
@@ -370,6 +403,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
 
           <textarea
             rows={5}
+            aria-label="Area tempel data faktur dari Excel atau Google Sheets"
             value={rawPaste}
             onChange={(e) => setRawPaste(e.target.value)}
             placeholder="Tempel (Ctrl+V) baris dari spreadsheet Sentul / GW di sini..."
@@ -383,7 +417,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                   Terbaca <strong className="text-slate-900">{parsedRows.length}</strong> baris ·{' '}
                   <strong className="text-emerald-700">{validRows.length} Siap Tambah</strong> ·{' '}
                   <strong className="text-rose-700">
-                    {parsedRows.length - validRows.length} Duplikat
+                    {parsedRows.length - validRows.length} Ditolak (Duplikat / Tanggal Invalid)
                   </strong>
                 </div>
 
@@ -401,7 +435,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
               <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-60">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                       <th className="py-2 px-3">Status</th>
                       <th className="py-2 px-3">Tgl Faktur</th>
                       <th className="py-2 px-3">No. Faktur</th>
@@ -416,13 +450,22 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                       return (
                         <tr
                           key={idx}
-                          className={isDup ? 'bg-rose-50 text-rose-900' : 'bg-white'}
+                          className={
+                            isDup || row.hasInvalidDate
+                              ? 'bg-rose-50 text-rose-900'
+                              : 'bg-white'
+                          }
                         >
                           <td className="py-2 px-3 whitespace-nowrap">
                             {isDup ? (
                               <span className="inline-flex items-center gap-1 font-bold text-rose-700">
                                 <AlertOctagon className="w-3.5 h-3.5" />
                                 DUPLIKAT
+                              </span>
+                            ) : row.hasInvalidDate ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-amber-800">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                TGL INVALID
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
@@ -451,8 +494,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
         <form onSubmit={handleManualSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Nomor Faktur *</label>
+              <label htmlFor="man-no-faktur" className="block font-semibold text-slate-700 mb-1">
+                Nomor Faktur *
+              </label>
               <input
+                id="man-no-faktur"
                 type="text"
                 required
                 value={manNoFaktur}
@@ -465,8 +511,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Tanggal Faktur *</label>
+              <label htmlFor="man-tgl-faktur" className="block font-semibold text-slate-700 mb-1">
+                Tanggal Faktur *
+              </label>
               <input
+                id="man-tgl-faktur"
                 type="date"
                 required
                 value={manTgl}
@@ -476,8 +525,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block font-semibold text-slate-700 mb-1">Nama Pelanggan *</label>
+              <label htmlFor="man-pelanggan" className="block font-semibold text-slate-700 mb-1">
+                Nama Pelanggan *
+              </label>
               <input
+                id="man-pelanggan"
                 type="text"
                 required
                 list="master-cust-list"
@@ -496,8 +548,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Nominal (Rp)</label>
+              <label htmlFor="man-nominal" className="block font-semibold text-slate-700 mb-1">
+                Nominal (Rp)
+              </label>
               <input
+                id="man-nominal"
                 type="text"
                 value={manNominal}
                 onChange={(e) => setManNominal(e.target.value)}
@@ -507,8 +562,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Kolektor</label>
+              <label htmlFor="man-kolektor" className="block font-semibold text-slate-700 mb-1">
+                Kolektor
+              </label>
               <select
+                id="man-kolektor"
                 value={manKolektor}
                 onChange={(e) => setManKolektor(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
@@ -522,8 +580,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Kegiatan</label>
+              <label htmlFor="man-kegiatan" className="block font-semibold text-slate-700 mb-1">
+                Kegiatan
+              </label>
               <select
+                id="man-kegiatan"
                 value={manKegiatan}
                 onChange={(e) => setManKegiatan(e.target.value as TipeKegiatan)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
@@ -536,8 +597,11 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Tanggal Dibawa</label>
+              <label htmlFor="man-tgl-dibawa" className="block font-semibold text-slate-700 mb-1">
+                Tanggal Dibawa
+              </label>
               <input
+                id="man-tgl-dibawa"
                 type="date"
                 value={manTglDibawa}
                 onChange={(e) => setManTglDibawa(e.target.value)}

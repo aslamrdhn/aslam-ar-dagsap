@@ -34,6 +34,8 @@
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -48,14 +50,78 @@
     display: none !important;
   }
 
-  /* Hanya tampilkan lembar dokumen cetak */
+  /* Buka seluruh container parent dari lembar cetak agar multi-halaman tidak terpotong */
+  *:has(.print-canvas-wrapper),
+  *:has(.print-only-root) {
+    display: block !important;
+    position: static !important;
+    max-height: none !important;
+    overflow: visible !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .print-canvas-wrapper {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-canvas-wrapper > * {
+    margin: 0 !important;
+  }
+
+  /* Aturan halaman Continuous Form 9.5 x 5.5 inch (Epson LX-300+II) */
+  .print-sheet-half {
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+    font-size: 11px !important;
+    line-height: 1.2 !important;
+    padding-bottom: 4mm !important;
+  }
+
+  .print-sheet-half:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .print-sheet-half table th,
+  .print-sheet-half table td {
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
+  }
+
+  /* Manifest Kolektor multi-halaman A4 */
   .print-only-root {
     display: block !important;
     position: static !important;
     width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 8mm !important;
     background: #ffffff !important;
+  }
+
+  .print-only-root table {
+    page-break-inside: auto;
+  }
+
+  .print-only-root tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print-only-root thead {
+    display: table-header-group;
   }
 
   .print-page-break {

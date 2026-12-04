@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Printer,
   FileCode,
@@ -35,14 +35,14 @@ import {
   generateEscpKwitansi,
   buildCompleteEscpPayload,
 } from '../utils/escpGenerator';
-import {
-  generateMergedPdfBundle,
+import type {
   UploadedPdfAttachment,
   BundleOrderItem,
 } from '../utils/pdfBundler';
 import {
   copyTextSafe,
   parseSheetNumber,
+  issueNumbersFromSheets,
   SheetWriteBackUpdate,
 } from '../services/sheetsBridge';
 
@@ -53,11 +53,12 @@ interface GeneratorModuleProps {
   onSelectBatch: (ids: string[]) => void;
   settings: AppSettings;
   onUpdateSettings: (next: AppSettings) => void;
+  isConnectedToSheets: boolean;
   onCommitPrintNumbersAndWriteBack: (
     updatedInvoices: InvoiceRecord[],
     nextSettings: AppSettings,
     sheetUpdates: SheetWriteBackUpdate[]
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onUpdateNominalInline: (invoiceId: string, newNominal: number) => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -68,6 +69,7 @@ interface TandaTerimaGroupPreview {
   namaPelanggan: string;
   invoices: InvoiceRecord[];
   totalNominal: number;
+  grandTotalNominal: number;
   tanggal: string;
   halamanKe: number;
   totalHalaman: number;
@@ -93,6 +95,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   onSelectBatch,
   settings,
   onUpdateSettings,
+  isConnectedToSheets,
   onCommitPrintNumbersAndWriteBack,
   onUpdateNominalInline,
   onNotify,
@@ -112,6 +115,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   const [reuseOldNumberOverrides, setReuseOldNumberOverrides] = useState<
     Record<string, boolean>
   >({});
+  // Peta nomor yang sudah dikunci untuk sesi cetak ini agar D2 tidak pernah bergeser
+  const [lockedNumbersMap, setLockedNumbersMap] = useState<
+    Record<string, string>
+  >({});
+
   const [tanggalCetak, setTanggalCetak] = useState<string>(
     getInfoHariIni().ymd
   );
@@ -122,10 +130,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   const [editingNominalId, setEditingNominalId] = useState<string | null>(null);
   const [editingNominalValue, setEditingNominalValue] = useState<string>('');
 
-  // PDF Bundler state
-  const [pdfAttachments, setPdfAttachments] = useState<UploadedPdfAttachment[]>(
-    []
-  );
+  // PDF Bundler state: lampiran diikat per pelanggan agar dokumen Pelanggan A tidak pernah bocor ke Pelanggan B
+  const [pdfAttachmentsByCustomer, setPdfAttachmentsByCustomer] = useState<
+    Record<string, UploadedPdfAttachment[]>
+  >({});
+  const [activePdfCustomer, setActivePdfCustomer] = useState<string>('');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const selectedInvoices = useMemo(
@@ -152,11 +161,29 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         includeTTOverrides[namaPelanggan] !== undefined
           ? includeTTOverrides[namaPelanggan]
           : true;
-      const hasExistingKwitansi = invs.some((i) => Boolean(i.noKwitansi));
+
+      // Perbaikan D4: Untuk Mode Gabung, hanya boleh "Pakai Nomor Lama" jika SEMUA faktur di grup ini sudah punya noKwitansi yang SAMA
+      const existingKwSet = new Set(
+        invs.map((i) => i.noKwitansi).filter(Boolean)
+      );
+      const allHaveKwitansi = invs.every((i) => Boolean(i.noKwitansi));
+      const canReuseGabungKw =
+        allHaveKwitansi && existingKwSet.size === 1;
+      const hasAnyExistingKwitansi = existingKwSet.size > 0;
+      const hasMixedNewAndOld =
+        activeMode === 'Gabung' && hasAnyExistingKwitansi && !canReuseGabungKw;
+
+      const defaultReuse =
+        activeMode === 'Gabung'
+          ? canReuseGabungKw
+          : hasAnyExistingKwitansi;
+
       const reuseOldNumber =
         reuseOldNumberOverrides[namaPelanggan] !== undefined
-          ? reuseOldNumberOverrides[namaPelanggan]
-          : hasExistingKwitansi;
+          ? activeMode === 'Gabung' && !canReuseGabungKw
+            ? false
+            : reuseOldNumberOverrides[namaPelanggan]
+          : defaultReuse;
 
       return {
         namaPelanggan,
@@ -164,7 +191,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         master,
         activeMode,
         includeTT,
-        hasExistingKwitansi,
+        hasAnyExistingKwitansi,
+        canReuseGabungKw,
+        hasMixedNewAndOld,
         reuseOldNumber,
       };
     });
@@ -176,33 +205,63 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     reuseOldNumberOverrides,
   ]);
 
-  // Build Tanda Terima & Kwitansi print groups with preview numbering
+  useEffect(() => {
+    if (
+      customerGroups.length > 0 &&
+      !customerGroups.some((c) => c.namaPelanggan === activePdfCustomer)
+    ) {
+      setActivePdfCustomer(customerGroups[0].namaPelanggan);
+    }
+  }, [customerGroups, activePdfCustomer]);
+
+  // Build Tanda Terima & Kwitansi print groups with preview or locked numbering
   const {
     tandaTerimaGroups,
     kwitansiGroups,
+    newKwKeysToIssue,
+    newTTKeysToIssue,
     nextKwCounterAfterPrint,
     nextTTCounterAfterPrint,
   } = useMemo(() => {
     const ttGroups: TandaTerimaGroupPreview[] = [];
     const kwGroups: KwitansiGroupPreview[] = [];
+    const kwKeysNeeded: string[] = [];
+    const ttKeysNeeded: string[] = [];
 
     let runningKwCounter = settings.counterKwitansi + 1;
     let runningTTCounter = settings.counterTT + 1;
     const prefix = settings.prefixKwitansi || 'KW/DEE';
 
+    // 5.5" Continuous Form: 6 baris agar tidak meluber ke halaman ke-2 saat dicetak browser
     const maxRowsPerTT =
-      settings.printerKalibrasi.ukuranKertas === 'PRS_5_5' ? 7 : 15;
+      settings.printerKalibrasi.ukuranKertas === 'PRS_5_5' ? 6 : 14;
 
     customerGroups.forEach((cg) => {
       const customKet = keteranganOverrides[cg.namaPelanggan]?.trim();
+      const customerGrandTotal = cg.invoices.reduce(
+        (s, inv) => s + inv.nominal,
+        0
+      );
 
-      // 1. Tanda Terima pagination (only if includeTT is checked)
+      // 1. Tanda Terima pagination
       if (cg.includeTT) {
-        const existingTT = cg.invoices.find((i) => i.noTandaTerima)?.noTandaTerima;
-        const noTT =
-          cg.reuseOldNumber && existingTT
-            ? existingTT
-            : formatNomorDokumen('TT/DEE', runningTTCounter++, tanggalCetak);
+        const ttLockKey = `TT_CUST_${cg.namaPelanggan}`;
+        const allHaveSameTT =
+          cg.invoices.every((i) => Boolean(i.noTandaTerima)) &&
+          new Set(cg.invoices.map((i) => i.noTandaTerima)).size === 1;
+        const existingTT = allHaveSameTT
+          ? cg.invoices[0]?.noTandaTerima
+          : undefined;
+
+        let noTT: string;
+        if (lockedNumbersMap[ttLockKey]) {
+          noTT = lockedNumbersMap[ttLockKey];
+        } else if (cg.reuseOldNumber && existingTT) {
+          noTT = existingTT;
+        } else {
+          ttKeysNeeded.push(ttLockKey);
+          noTT = formatNomorDokumen('TT/DEE', runningTTCounter++, tanggalCetak);
+        }
 
         const chunks: InvoiceRecord[][] = [];
         for (let i = 0; i < cg.invoices.length; i += maxRowsPerTT) {
@@ -215,6 +274,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             namaPelanggan: cg.namaPelanggan,
             invoices: chunk,
             totalNominal: chunk.reduce((s, inv) => s + inv.nominal, 0),
+            grandTotalNominal: customerGrandTotal,
             tanggal: tanggalCetak,
             halamanKe: idx + 1,
             totalHalaman: chunks.length,
@@ -225,13 +285,21 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
       // 2. Kwitansi generation based on mode (Gabung / Pisah / Tidak Wajib)
       if (cg.activeMode === 'Gabung') {
-        const existingKw = cg.invoices.find((i) => i.noKwitansi)?.noKwitansi;
-        const useExisting = cg.reuseOldNumber && Boolean(existingKw);
-        const noKw =
-          useExisting && existingKw
-            ? existingKw
-            : formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
-        const total = cg.invoices.reduce((s, i) => s + i.nominal, 0);
+        const kwLockKey = `KW_G_${cg.namaPelanggan}`;
+        const existingKw = cg.canReuseGabungKw
+          ? cg.invoices[0]?.noKwitansi
+          : undefined;
+
+        let noKw: string;
+        if (lockedNumbersMap[kwLockKey]) {
+          noKw = lockedNumbersMap[kwLockKey];
+        } else if (cg.reuseOldNumber && existingKw) {
+          noKw = existingKw;
+        } else {
+          kwKeysNeeded.push(kwLockKey);
+          noKw = formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
+        }
+
         const defaultKet = `Pembayaran Faktur No. ${cg.invoices
           .map((i) => i.noFaktur)
           .join(', ')}`;
@@ -241,19 +309,29 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           noKwitansi: noKw,
           namaPelanggan: cg.namaPelanggan,
           invoices: cg.invoices,
-          totalNominal: total,
-          terbilangText: `# ${terbilang(total)} #`,
+          totalNominal: customerGrandTotal,
+          terbilangText: `# ${terbilang(customerGrandTotal)} #`,
           untukPembayaran: customKet || defaultKet,
-          wajibMaterai: total > 5_000_000,
+          wajibMaterai: customerGrandTotal > 5_000_000,
           tanggal: tanggalCetak,
         });
       } else if (cg.activeMode === 'Pisah') {
         cg.invoices.forEach((inv) => {
-          const useExisting = cg.reuseOldNumber && Boolean(inv.noKwitansi);
-          const noKw =
-            useExisting && inv.noKwitansi
-              ? inv.noKwitansi
-              : formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
+          const kwLockKey = `KW_P_${inv.id}`;
+          // Perbaikan D4: Pada mode Pisah, hanya pakai nomor lama jika faktur INI memang sudah punya noKwitansi
+          const useExistingForThisInvoice =
+            cg.reuseOldNumber && Boolean(inv.noKwitansi);
+
+          let noKw: string;
+          if (lockedNumbersMap[kwLockKey]) {
+            noKw = lockedNumbersMap[kwLockKey];
+          } else if (useExistingForThisInvoice && inv.noKwitansi) {
+            noKw = inv.noKwitansi;
+          } else {
+            kwKeysNeeded.push(kwLockKey);
+            noKw = formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
+          }
+
           const defaultKet = `Pembayaran Faktur No. ${inv.noFaktur} (Tgl ${formatTanggalIndo(
             inv.tglFaktur
           )})`;
@@ -278,10 +356,18 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     return {
       tandaTerimaGroups: ttGroups,
       kwitansiGroups: kwGroups,
+      newKwKeysToIssue: kwKeysNeeded,
+      newTTKeysToIssue: ttKeysNeeded,
       nextKwCounterAfterPrint: runningKwCounter - 1,
       nextTTCounterAfterPrint: runningTTCounter - 1,
     };
-  }, [customerGroups, settings, tanggalCetak, keteranganOverrides]);
+  }, [
+    customerGroups,
+    settings,
+    tanggalCetak,
+    keteranganOverrides,
+    lockedNumbersMap,
+  ]);
 
   // Combined ESC/P 80-col preview string
   const escpPreviewText = useMemo(() => {
@@ -293,6 +379,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           noTandaTerima: tt.noTandaTerima,
           keterangan: tt.keterangan,
           invoices: tt.invoices,
+          grandTotalNominal: tt.grandTotalNominal,
+          halamanKe: tt.halamanKe,
+          totalHalaman: tt.totalHalaman,
           settings,
           includeEscBytes: false,
         })
@@ -303,6 +392,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         generateEscpKwitansi({
           namaPelanggan: kw.namaPelanggan,
           noKwitansi: kw.noKwitansi,
+          untukPembayaran: kw.untukPembayaran,
           invoices: kw.invoices,
           settings,
           tanggalCetakYmd: kw.tanggal,
@@ -313,69 +403,183 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     return buildCompleteEscpPayload(
       pages,
       settings.printerKalibrasi.ukuranKertas,
-      false
+      false,
+      settings.printerKalibrasi.modeCondensed80Col
     );
   }, [tandaTerimaGroups, kwitansiGroups, settings]);
 
-  // Lock Kwitansi numbers & writeBack to Google Sheets
-  const commitNumbersToStateAndSheets = async (): Promise<boolean> => {
-    if (selectedInvoices.length === 0) return false;
+  /**
+   * Satu fungsi terpusat untuk menerbitkan, membekukan (freeze), dan menyimpan nomor dokumen
+   * baik untuk Cetak Browser (LX-300+II), Unduh .prn, maupun Unduh PDF (Perbaikan D2, D3, D4, D5).
+   */
+  const issueAndLockNumbers = async (): Promise<{
+    ok: boolean;
+    frozenTTGroups: TandaTerimaGroupPreview[];
+    frozenKwGroups: KwitansiGroupPreview[];
+  }> => {
+    if (selectedInvoices.length === 0) {
+      return { ok: false, frozenTTGroups: [], frozenKwGroups: [] };
+    }
     setIsSavingPrint(true);
 
     try {
-      const invoiceToKwMap = new Map<string, string>();
+      const prefix = settings.prefixKwitansi || 'KW/DEE';
+      const newLockedMap: Record<string, string> = { ...lockedNumbersMap };
+      let finalKwCounter = Math.max(
+        settings.counterKwitansi,
+        nextKwCounterAfterPrint
+      );
+      let finalTTCounter = Math.max(settings.counterTT, nextTTCounterAfterPrint);
+
+      // Jika butuh nomor baru dan sedang terhubung ke Google Sheets, minta nomor atomik dari LockService server
+      if (
+        isConnectedToSheets &&
+        (newKwKeysToIssue.length > 0 || newTTKeysToIssue.length > 0)
+      ) {
+        const atomicRes = await issueNumbersFromSheets(
+          newKwKeysToIssue.length,
+          newTTKeysToIssue.length
+        );
+        if (atomicRes.ok) {
+          if (
+            atomicRes.issuedKwSequences &&
+            atomicRes.issuedKwSequences.length === newKwKeysToIssue.length
+          ) {
+            newKwKeysToIssue.forEach((key, idx) => {
+              newLockedMap[key] = formatNomorDokumen(
+                prefix,
+                atomicRes.issuedKwSequences![idx],
+                tanggalCetak
+              );
+            });
+          }
+          if (
+            atomicRes.issuedTTSequences &&
+            atomicRes.issuedTTSequences.length === newTTKeysToIssue.length
+          ) {
+            newTTKeysToIssue.forEach((key, idx) => {
+              newLockedMap[key] = formatNomorDokumen(
+                'TT/DEE',
+                atomicRes.issuedTTSequences![idx],
+                tanggalCetak
+              );
+            });
+          }
+          if (atomicRes.counterKwitansi !== undefined) {
+            finalKwCounter = atomicRes.counterKwitansi;
+          }
+          if (atomicRes.counterTT !== undefined) {
+            finalTTCounter = atomicRes.counterTT;
+          }
+        }
+      }
+
+      // Kunci nomor dari preview untuk key yang belum terisi dari server
       kwitansiGroups.forEach((kw) => {
+        if (kw.id.startsWith('KW-G-')) {
+          const k = `KW_G_${kw.namaPelanggan}`;
+          if (!newLockedMap[k]) newLockedMap[k] = kw.noKwitansi;
+        } else if (kw.id.startsWith('KW-P-')) {
+          const invId = kw.id.replace('KW-P-', '');
+          const k = `KW_P_${invId}`;
+          if (!newLockedMap[k]) newLockedMap[k] = kw.noKwitansi;
+        }
+      });
+
+      tandaTerimaGroups.forEach((tt) => {
+        const k = `TT_CUST_${tt.namaPelanggan}`;
+        if (!newLockedMap[k]) newLockedMap[k] = tt.noTandaTerima;
+      });
+
+      // Bekukan snapshot grup cetak dengan nomor yang sudah dikunci
+      const frozenKwGroups: KwitansiGroupPreview[] = kwitansiGroups.map(
+        (kw) => {
+          const lockKey = kw.id.startsWith('KW-G-')
+            ? `KW_G_${kw.namaPelanggan}`
+            : `KW_P_${kw.id.replace('KW-P-', '')}`;
+          return {
+            ...kw,
+            noKwitansi: newLockedMap[lockKey] || kw.noKwitansi,
+          };
+        }
+      );
+
+      const frozenTTGroups: TandaTerimaGroupPreview[] = tandaTerimaGroups.map(
+        (tt) => {
+          const lockKey = `TT_CUST_${tt.namaPelanggan}`;
+          return {
+            ...tt,
+            noTandaTerima: newLockedMap[lockKey] || tt.noTandaTerima,
+          };
+        }
+      );
+
+      setLockedNumbersMap(newLockedMap);
+
+      // Petakan nomor ke masing-masing faktur (Tanpa pernah menulis 'TT-CETAK' ke noKwitansi!)
+      const invoiceToKwMap = new Map<string, string>();
+      frozenKwGroups.forEach((kw) => {
         kw.invoices.forEach((inv) => {
           invoiceToKwMap.set(inv.id, kw.noKwitansi);
         });
       });
 
       const invoiceToTTMap = new Map<string, string>();
-      tandaTerimaGroups.forEach((tt) => {
+      frozenTTGroups.forEach((tt) => {
         tt.invoices.forEach((inv) => {
           invoiceToTTMap.set(inv.id, tt.noTandaTerima);
         });
       });
 
       const sheetUpdates: SheetWriteBackUpdate[] = [];
-      const updatedInvoices = invoices.map((inv) => {
-        if (!selectedInvoiceIds.includes(inv.id)) return inv;
-        const assignedKw =
-          invoiceToKwMap.get(inv.id) || inv.noKwitansi || 'TT-CETAK';
+      const updatedSelectedInvoices: InvoiceRecord[] = [];
+
+      selectedInvoices.forEach((inv) => {
+        const cg = customerGroups.find(
+          (g) => g.namaPelanggan === inv.namaPelanggan
+        );
+        const isTanpaKwitansi = cg?.activeMode === 'Tidak Wajib';
+        const assignedKw = isTanpaKwitansi
+          ? inv.noKwitansi
+          : invoiceToKwMap.get(inv.id) || inv.noKwitansi;
         const assignedTT = invoiceToTTMap.get(inv.id) || inv.noTandaTerima;
 
-        sheetUpdates.push({
-          rowIndex: inv.rowIndex,
-          noFaktur: inv.noFaktur,
-          noKwitansi: assignedKw,
-          noTandaTerima: assignedTT,
-          nominal: inv.nominal,
-          tanggalDibawa: inv.tanggalDibawa || tanggalCetak,
-        });
-
-        return {
+        const updatedInv: InvoiceRecord = {
           ...inv,
           noKwitansi: assignedKw,
           noTandaTerima: assignedTT,
           tanggalDibawa: inv.tanggalDibawa || tanggalCetak,
         };
+        updatedSelectedInvoices.push(updatedInv);
+
+        sheetUpdates.push({
+          rowIndex: inv.rowIndex,
+          sheetName: inv.sheetName,
+          noFaktur: inv.noFaktur,
+          noKwitansi: assignedKw,
+          noTandaTerima: assignedTT,
+          nominal: inv.nominal,
+          tanggalDibawa: updatedInv.tanggalDibawa,
+        });
       });
 
       const nextSettings: AppSettings = {
         ...settings,
-        counterKwitansi: Math.max(
-          settings.counterKwitansi,
-          nextKwCounterAfterPrint
-        ),
-        counterTT: Math.max(settings.counterTT, nextTTCounterAfterPrint),
+        counterKwitansi: finalKwCounter,
+        counterTT: finalTTCounter,
       };
 
-      await onCommitPrintNumbersAndWriteBack(
-        updatedInvoices,
+      const savedOk = await onCommitPrintNumbersAndWriteBack(
+        updatedSelectedInvoices,
         nextSettings,
         sheetUpdates
       );
-      return true;
+
+      return {
+        ok: savedOk,
+        frozenTTGroups,
+        frozenKwGroups,
+      };
     } finally {
       setIsSavingPrint(false);
     }
@@ -386,10 +590,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       onNotify('Pilih minimal 1 faktur untuk dicetak');
       return;
     }
-    await commitNumbersToStateAndSheets();
+    const { ok } = await issueAndLockNumbers();
+    if (!ok) {
+      onNotify(
+        'Penyimpanan ke Google Sheets gagal. Periksa koneksi atau gunakan Mode Demo sebelum mencetak.'
+      );
+      return;
+    }
     setTimeout(() => {
       window.print();
-    }, 120);
+    }, 150);
   };
 
   const handleSaveNumbersOnly = async () => {
@@ -397,32 +607,39 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       onNotify('Pilih minimal 1 faktur terlebih dahulu');
       return;
     }
-    await commitNumbersToStateAndSheets();
+    await issueAndLockNumbers();
   };
 
-  const handleDownloadPrn = () => {
+  const handleDownloadPrn = async () => {
     if (selectedInvoices.length === 0) {
       onNotify('Tidak ada dokumen untuk diunduh');
       return;
     }
+    // Kunci nomor terlebih dahulu (Perbaikan D3)
+    const { frozenTTGroups, frozenKwGroups } = await issueAndLockNumbers();
+
     const rawPages: string[] = [];
-    tandaTerimaGroups.forEach((tt) => {
+    frozenTTGroups.forEach((tt) => {
       rawPages.push(
         generateEscpTandaTerima({
           namaPelanggan: tt.namaPelanggan,
           noTandaTerima: tt.noTandaTerima,
           keterangan: tt.keterangan,
           invoices: tt.invoices,
+          grandTotalNominal: tt.grandTotalNominal,
+          halamanKe: tt.halamanKe,
+          totalHalaman: tt.totalHalaman,
           settings,
           includeEscBytes: true,
         })
       );
     });
-    kwitansiGroups.forEach((kw) => {
+    frozenKwGroups.forEach((kw) => {
       rawPages.push(
         generateEscpKwitansi({
           namaPelanggan: kw.namaPelanggan,
           noKwitansi: kw.noKwitansi,
+          untukPembayaran: kw.untukPembayaran,
           invoices: kw.invoices,
           settings,
           tanggalCetakYmd: kw.tanggal,
@@ -434,7 +651,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     const payload = buildCompleteEscpPayload(
       rawPages,
       settings.printerKalibrasi.ukuranKertas,
-      true
+      true,
+      settings.printerKalibrasi.modeCondensed80Col
     );
 
     const blob = new Blob([payload], {
@@ -446,7 +664,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     a.download = `LX300_DAGSAP_${tanggalCetak}.prn`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify('File Raw ESC/P (.prn) berhasil diunduh untuk Epson LX-300+II');
+    onNotify(
+      'Nomor Kwitansi dikunci & file Raw ESC/P (.prn) berhasil diunduh untuk Epson LX-300+II'
+    );
   };
 
   const handleCopyEscp = async () => {
@@ -458,11 +678,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     }
   };
 
+  const currentCustomerAttachments = useMemo(
+    () => pdfAttachmentsByCustomer[activePdfCustomer] || [],
+    [pdfAttachmentsByCustomer, activePdfCustomer]
+  );
+
   const handleUploadPdfFiles = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0 || !activePdfCustomer) return;
     const newItems: UploadedPdfAttachment[] = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
@@ -481,96 +706,123 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         bytes: new Uint8Array(buf),
       });
     }
-    setPdfAttachments((prev) => [...prev, ...newItems]);
+    setPdfAttachmentsByCustomer((prev) => ({
+      ...prev,
+      [activePdfCustomer]: [...(prev[activePdfCustomer] || []), ...newItems],
+    }));
     e.target.value = '';
     if (newItems.length > 0) {
       onNotify(
-        `${newItems.length} file PDF berhasil ditambahkan ke antrean bundel`
+        `${newItems.length} file PDF ditambahkan untuk ${activePdfCustomer}`
       );
     }
   };
 
   const moveAttachment = (index: number, dir: -1 | 1) => {
-    setPdfAttachments((prev) => {
-      const copy = [...prev];
+    if (!activePdfCustomer) return;
+    setPdfAttachmentsByCustomer((prev) => {
+      const list = [...(prev[activePdfCustomer] || [])];
       const target = index + dir;
-      if (target < 0 || target >= copy.length) return prev;
-      const temp = copy[index];
-      copy[index] = copy[target];
-      copy[target] = temp;
-      return copy;
+      if (target < 0 || target >= list.length) return prev;
+      const temp = list[index];
+      list[index] = list[target];
+      list[target] = temp;
+      return { ...prev, [activePdfCustomer]: list };
     });
   };
 
-  const handleDownloadMergedPdf = async () => {
+  const removeAttachment = (attId: string) => {
+    if (!activePdfCustomer) return;
+    setPdfAttachmentsByCustomer((prev) => ({
+      ...prev,
+      [activePdfCustomer]: (prev[activePdfCustomer] || []).filter(
+        (item) => item.id !== attId
+      ),
+    }));
+  };
+
+  // Unduh PDF Gabungan untuk semua pelanggan terpilih (atau pelanggan aktif) & kunci nomor dokumen (D3 fix)
+  const handleDownloadMergedPdf = async (onlyCustomerName?: string) => {
     if (customerGroups.length === 0) {
       onNotify('Pilih minimal 1 faktur terlebih dahulu');
       return;
     }
     setIsGeneratingPdf(true);
     try {
-      const cg = customerGroups[0];
-      const ttForCustomer = tandaTerimaGroups.find(
-        (t) => t.namaPelanggan === cg.namaPelanggan
-      );
-      const kwForCustomer = kwitansiGroups.filter(
-        (k) => k.namaPelanggan === cg.namaPelanggan
-      );
+      const { frozenTTGroups, frozenKwGroups } = await issueAndLockNumbers();
+      const { generateMergedPdfBundle } = await import('../utils/pdfBundler');
 
-      const orderItems: BundleOrderItem[] = [
-        {
-          id: 'ORD-TT',
-          type: 'TANDA_TERIMA',
-          label: 'Tanda Terima Faktur',
-          enabled: cg.includeTT,
-        },
-        {
-          id: 'ORD-KW',
-          type: 'KWITANSI',
-          label: 'Kwitansi',
-          enabled: cg.activeMode !== 'Tidak Wajib',
-        },
-        ...pdfAttachments.map((att) => ({
-          id: `ORD-${att.id}`,
-          type: 'ATTACHMENT' as const,
-          label: att.name,
-          enabled: true,
-          attachmentId: att.id,
-        })),
-      ];
+      const targets = onlyCustomerName
+        ? customerGroups.filter((c) => c.namaPelanggan === onlyCustomerName)
+        : customerGroups;
 
-      const mergedBytes = await generateMergedPdfBundle({
-        namaPelanggan: cg.namaPelanggan,
-        noTandaTerima: ttForCustomer?.noTandaTerima || 'TT/DEE/DRAFT',
-        keteranganTT: keteranganOverrides[cg.namaPelanggan],
-        aturanKwitansi: cg.activeMode,
-        daftarNoKwitansi: kwForCustomer.map((k) => k.noKwitansi),
-        invoices: cg.invoices,
-        settings,
-        tanggalCetakYmd: tanggalCetak,
-        orderItems,
-        attachments: pdfAttachments,
-      });
+      for (const cg of targets) {
+        const ttForCustomer = frozenTTGroups.find(
+          (t) => t.namaPelanggan === cg.namaPelanggan
+        );
+        const kwForCustomer = frozenKwGroups.filter(
+          (k) => k.namaPelanggan === cg.namaPelanggan
+        );
+        const customerAttachments =
+          pdfAttachmentsByCustomer[cg.namaPelanggan] || [];
 
-      const blob = new Blob([mergedBytes as unknown as BlobPart], {
-        type: 'application/pdf',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const firstCustomer = cg.namaPelanggan
-        .replace(/[^A-Z0-9]/gi, '_')
-        .slice(0, 30);
-      a.href = url;
-      a.download = `BUNDEL_TF_${firstCustomer}_${tanggalCetak}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+        const orderItems: BundleOrderItem[] = [
+          {
+            id: 'ORD-TT',
+            type: 'TANDA_TERIMA',
+            label: 'Tanda Terima Faktur',
+            enabled: cg.includeTT,
+          },
+          {
+            id: 'ORD-KW',
+            type: 'KWITANSI',
+            label: 'Kwitansi',
+            enabled: cg.activeMode !== 'Tidak Wajib',
+          },
+          ...customerAttachments.map((att) => ({
+            id: `ORD-${att.id}`,
+            type: 'ATTACHMENT' as const,
+            label: att.name,
+            enabled: true,
+            attachmentId: att.id,
+          })),
+        ];
+
+        const mergedBytes = await generateMergedPdfBundle({
+          namaPelanggan: cg.namaPelanggan,
+          noTandaTerima: ttForCustomer?.noTandaTerima || 'TT/DEE/DRAFT',
+          keteranganTT: keteranganOverrides[cg.namaPelanggan],
+          untukPembayaranKwitansi: keteranganOverrides[cg.namaPelanggan],
+          aturanKwitansi: cg.activeMode,
+          daftarNoKwitansi: kwForCustomer.map((k) => k.noKwitansi),
+          invoices: cg.invoices,
+          settings,
+          tanggalCetakYmd: tanggalCetak,
+          orderItems,
+          attachments: customerAttachments,
+        });
+
+        const blob = new Blob([mergedBytes as unknown as BlobPart], {
+          type: 'application/pdf',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const safeCustName = cg.namaPelanggan
+          .replace(/[^A-Z0-9]/gi, '_')
+          .slice(0, 30);
+        a.href = url;
+        a.download = `BUNDEL_TF_${safeCustName}_${tanggalCetak}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
       onNotify(
-        'PDF Gabungan (Tanda Terima + Kwitansi + Lampiran) berhasil diunduh!'
+        `Nomor dikunci & ${targets.length} file PDF Gabungan berhasil diunduh!`
       );
     } catch (err) {
       console.error(err);
       onNotify(
-        'Gagal menggabungkan PDF. Pastikan file PDF tidak terkunci password.'
+        'Gagal menggabungkan PDF. Pastikan file PDF lampiran tidak terkunci password.'
       );
     } finally {
       setIsGeneratingPdf(false);
@@ -590,7 +842,15 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   };
 
   const handleSaveInlineNominal = async (invoiceId: string) => {
+    if (!editingNominalValue.trim()) {
+      setEditingNominalId(null);
+      return;
+    }
     const parsed = parseSheetNumber(editingNominalValue);
+    if (parsed <= 0) {
+      onNotify('Nominal harus lebih besar dari Rp 0');
+      return;
+    }
     setEditingNominalId(null);
     await onUpdateNominalInline(invoiceId, parsed);
   };
@@ -613,8 +873,12 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               </div>
               <input
                 type="date"
+                aria-label="Tanggal cetak dokumen"
                 value={tanggalCetak}
-                onChange={(e) => setTanggalCetak(e.target.value)}
+                onChange={(e) => {
+                  setTanggalCetak(e.target.value);
+                  setLockedNumbersMap({});
+                }}
                 className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50"
                 title="Tanggal Cetak Dokumen"
               />
@@ -625,7 +889,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 <p className="text-xs font-semibold text-slate-700 mb-1">
                   Belum ada faktur yang dicentang
                 </p>
-                <p className="text-[11px] text-slate-500 mb-3">
+                <p className="text-xs text-slate-500 mb-3">
                   Centang faktur di tab Data Faktur atau klik tombol contoh di
                   bawah:
                 </p>
@@ -664,7 +928,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           <div className="text-xs font-bold text-slate-900">
                             {cg.namaPelanggan}
                           </div>
-                          <div className="text-[11px] text-slate-500 font-mono">
+                          <div className="text-xs text-slate-500 font-mono">
                             {cg.invoices.length} Faktur • Total:{' '}
                             <span className="font-bold text-slate-800">
                               {formatRupiah(totalGroup)}
@@ -679,7 +943,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           )}
                       </div>
 
-                      {/* Daftar Faktur dengan Edit Nominal Cepat (terutama jika 0) */}
+                      {/* Daftar Faktur dengan Edit Nominal Cepat */}
                       <div className="bg-white rounded-lg border border-slate-200/80 divide-y divide-slate-100">
                         {cg.invoices.map((inv) => {
                           const isZero = !inv.nominal || inv.nominal === 0;
@@ -687,14 +951,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           return (
                             <div
                               key={inv.id}
-                              className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                              className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
                             >
                               <div className="font-mono text-slate-700 truncate">
                                 <span className="font-bold text-slate-900">
                                   {inv.noFaktur}
                                 </span>
                                 {inv.noKwitansi && (
-                                  <span className="ml-1.5 text-[10px] text-emerald-700 font-semibold">
+                                  <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
                                     ({inv.noKwitansi})
                                   </span>
                                 )}
@@ -704,6 +968,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                   <div className="flex items-center gap-1">
                                     <input
                                       type="text"
+                                      aria-label={`Ubah nominal faktur ${inv.noFaktur}`}
                                       value={editingNominalValue}
                                       onChange={(e) =>
                                         setEditingNominalValue(e.target.value)
@@ -716,12 +981,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                       }}
                                       autoFocus
                                       placeholder="Nominal..."
-                                      className="w-24 px-1.5 py-0.5 text-[11px] font-mono border border-blue-400 rounded bg-white text-right"
+                                      className="w-24 px-1.5 py-0.5 text-xs font-mono border border-blue-400 rounded bg-white text-right"
                                     />
                                     <button
                                       onClick={() =>
                                         handleSaveInlineNominal(inv.id)
                                       }
+                                      aria-label="Simpan nominal"
                                       className="p-0.5 bg-emerald-600 text-white rounded cursor-pointer"
                                     >
                                       <Check className="w-3 h-3" />
@@ -769,13 +1035,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           ).map(({ mode, label }) => (
                             <button
                               key={mode}
-                              onClick={() =>
+                              onClick={() => {
                                 setModeOverrides((prev) => ({
                                   ...prev,
                                   [cg.namaPelanggan]: mode,
-                                }))
-                              }
-                              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                                }));
+                                setLockedNumbersMap({});
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
                                 cg.activeMode === mode
                                   ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -803,31 +1070,44 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           />
                           Ikut Cetak Tanda Terima
                         </label>
-                        <span className="text-[10px] text-slate-400">
+                        <span className="text-[11px] text-slate-400">
                           Maks{' '}
                           {settings.printerKalibrasi.ukuranKertas === 'PRS_5_5'
-                            ? 7
-                            : 15}{' '}
+                            ? 6
+                            : 14}{' '}
                           baris/hal
                         </span>
                       </div>
 
-                      {/* Opsi Pakai Nomor Lama vs Buat Nomor Baru jika sudah ada noKwitansi */}
-                      {cg.hasExistingKwitansi &&
+                      {/* Peringatan D4 jika faktur baru digabung dengan faktur lama */}
+                      {cg.hasMixedNewAndOld && (
+                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950">
+                          <strong>Perhatian:</strong> Sebagian faktur belum
+                          memiliki No. Kwitansi atau memiliki nomor berbeda.
+                          Mode Gabungan otomatis menerbitkan{' '}
+                          <strong>Nomor Kwitansi Baru</strong> agar nomor lama
+                          tidak ganda.
+                        </div>
+                      )}
+
+                      {/* Opsi Pakai Nomor Lama vs Buat Nomor Baru jika memenuhi syarat */}
+                      {cg.hasAnyExistingKwitansi &&
+                        !cg.hasMixedNewAndOld &&
                         cg.activeMode !== 'Tidak Wajib' && (
                           <div className="p-2 rounded-lg bg-blue-50/80 border border-blue-200 space-y-1">
                             <div className="text-[10px] font-bold text-blue-900 uppercase">
-                              Nomor Kwitansi Sudah Ada di Sheets
+                              Nomor Kwitansi Sudah Ada
                             </div>
                             <div className="grid grid-cols-2 gap-1">
                               <button
-                                onClick={() =>
+                                onClick={() => {
                                   setReuseOldNumberOverrides((prev) => ({
                                     ...prev,
                                     [cg.namaPelanggan]: true,
-                                  }))
-                                }
-                                className={`py-1 px-2 rounded text-[11px] font-semibold cursor-pointer border ${
+                                  }));
+                                  setLockedNumbersMap({});
+                                }}
+                                className={`py-1 px-2 rounded text-xs font-semibold cursor-pointer border ${
                                   cg.reuseOldNumber
                                     ? 'bg-blue-700 text-white border-blue-700'
                                     : 'bg-white text-blue-800 border-blue-200'
@@ -836,13 +1116,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                 Pakai Nomor Lama
                               </button>
                               <button
-                                onClick={() =>
+                                onClick={() => {
                                   setReuseOldNumberOverrides((prev) => ({
                                     ...prev,
                                     [cg.namaPelanggan]: false,
-                                  }))
-                                }
-                                className={`py-1 px-2 rounded text-[11px] font-semibold cursor-pointer border ${
+                                  }));
+                                  setLockedNumbersMap({});
+                                }}
+                                className={`py-1 px-2 rounded text-xs font-semibold cursor-pointer border ${
                                   !cg.reuseOldNumber
                                     ? 'bg-blue-700 text-white border-blue-700'
                                     : 'bg-white text-blue-800 border-blue-200'
@@ -858,9 +1139,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       {cg.activeMode !== 'Tidak Wajib' &&
                         previewKwForCustomer.length > 0 && (
                           <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center justify-between text-xs">
                               <span className="text-slate-500 font-medium">
-                                Preview No. Kwitansi:
+                                No. Kwitansi:
                               </span>
                               <span className="font-mono font-bold text-emerald-700">
                                 {previewKwForCustomer
@@ -868,7 +1149,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                   .join(', ')}
                               </span>
                             </div>
-                            <div className="text-[11px] text-slate-600 italic leading-snug">
+                            <div className="text-xs text-slate-600 italic leading-snug">
                               {previewKwForCustomer[0].terbilangText}
                             </div>
                           </div>
@@ -878,6 +1159,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       <div>
                         <input
                           type="text"
+                          aria-label={`Keterangan pembayaran untuk ${cg.namaPelanggan}`}
                           value={keteranganOverrides[cg.namaPelanggan] || ''}
                           onChange={(e) =>
                             setKeteranganOverrides((prev) => ({
@@ -960,8 +1242,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   >
                     <Printer className="w-3.5 h-3.5" />
                     {isSavingPrint
-                      ? 'Menyimpan...'
-                      : 'Cetak & Simpan Nomor ke Sheets'}
+                      ? 'Mengunci Nomor...'
+                      : 'Cetak & Kunci Nomor ke Sheets'}
                   </button>
                 </>
               )}
@@ -981,14 +1263,15 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    Simpan Nomor ke Sheets
+                    Kunci Nomor Saja
                   </button>
                   <button
                     onClick={handleDownloadPrn}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                    disabled={selectedInvoices.length === 0 || isSavingPrint}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Unduh .prn (LX-300+II)
+                    Kunci Nomor &amp; Unduh .prn
                   </button>
                 </>
               )}
@@ -1022,7 +1305,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     <button
                       key={p.id}
                       onClick={() => updateCalibration({ ukuranKertas: p.id })}
-                      className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                      className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
                         settings.printerKalibrasi.ukuranKertas === p.id
                           ? 'bg-blue-600 text-white'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -1089,7 +1372,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       }
                       className="rounded"
                     />
-                    Tampilkan Logo (Matikan agar kepala jarum LX-300+II cepat)
+                    Tampilkan Logo (Matikan agar jarum LX-300+II cepat)
                   </label>
                 </div>
               </div>
@@ -1106,31 +1389,30 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      8 + settings.printerKalibrasi.offsetAtasMm
+                      6 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
-                      10 + settings.printerKalibrasi.offsetKiriMm
+                      8 + settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className="bg-white rounded-xl border border-slate-300 shadow-xs p-6 font-mono text-black print-sheet-half"
+                  className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 font-mono text-black print-sheet-half"
                 >
-                  {/* Header Tanda Terima Standar Perusahaan */}
-                  <div className="flex items-start justify-between border-b-2 border-black pb-2 mb-3">
+                  <div className="flex items-start justify-between border-b-2 border-black pb-1.5 mb-2">
                     <div className="flex items-center gap-3">
                       {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
                         settings.logoBase64 && (
                           <img
                             src={settings.logoBase64}
                             alt="Logo"
-                            className="h-10 w-auto object-contain"
+                            className="h-9 w-auto object-contain"
                           />
                         )}
                       <div>
-                        <div className="text-sm font-bold tracking-wider uppercase">
+                        <div className="text-xs font-bold tracking-wider uppercase">
                           {settings.namaPerusahaan}
                         </div>
-                        <div className="text-base font-bold tracking-widest uppercase">
+                        <div className="text-sm font-bold tracking-widest uppercase">
                           TANDA TERIMA
                         </div>
                       </div>
@@ -1150,7 +1432,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       <span className="inline-block w-36">
                         Telah Terima Dari
                       </span>
-                      : <span className="font-bold">{settings.telahTerimaDari}</span>
+                      :{' '}
+                      <span className="font-bold">
+                        {settings.telahTerimaDari}
+                      </span>
                     </div>
                     <div>
                       <span className="inline-block w-36">Untuk Finance</span>:{' '}
@@ -1162,20 +1447,19 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     </div>
                   </div>
 
-                  {/* Tabel 4 Kolom: No., Tgl Faktur, No Faktur, Nilai Faktur */}
-                  <table className="w-full border-collapse border border-black text-xs mb-3">
+                  <table className="w-full border-collapse border border-black text-xs mb-2">
                     <thead>
                       <tr className="border-b border-black">
-                        <th className="border-r border-black px-2 py-1 text-center w-10">
+                        <th className="border-r border-black px-2 py-0.5 text-center w-10">
                           No.
                         </th>
-                        <th className="border-r border-black px-2 py-1 text-center w-28">
+                        <th className="border-r border-black px-2 py-0.5 text-center w-28">
                           Tgl
                         </th>
-                        <th className="border-r border-black px-2 py-1 text-left">
+                        <th className="border-r border-black px-2 py-0.5 text-left">
                           No Faktur
                         </th>
-                        <th className="px-2 py-1 text-right w-40">
+                        <th className="px-2 py-0.5 text-right w-40">
                           Nilai Faktur
                         </th>
                       </tr>
@@ -1183,16 +1467,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     <tbody>
                       {tt.invoices.map((inv, idx) => (
                         <tr key={inv.id} className="border-b border-black">
-                          <td className="border-r border-black px-2 py-1 text-center">
+                          <td className="border-r border-black px-2 py-0.5 text-center">
                             {idx + 1}.
                           </td>
-                          <td className="border-r border-black px-2 py-1 text-center">
+                          <td className="border-r border-black px-2 py-0.5 text-center">
                             {formatTanggalIndo(inv.tglFaktur)}
                           </td>
-                          <td className="border-r border-black px-2 py-1 font-bold">
+                          <td className="border-r border-black px-2 py-0.5 font-bold">
                             {inv.noFaktur}
                           </td>
-                          <td className="px-2 py-1 text-right font-bold">
+                          <td className="px-2 py-0.5 text-right font-bold">
                             {formatRupiah(inv.nominal)}
                           </td>
                         </tr>
@@ -1200,35 +1484,35 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       <tr>
                         <td
                           colSpan={3}
-                          className="border-r border-black px-2 py-1.5 text-right font-bold uppercase"
+                          className="border-r border-black px-2 py-1 text-right font-bold uppercase"
                         >
-                          TOTAL :
+                          {tt.totalHalaman > 1
+                            ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
+                            : 'TOTAL :'}
                         </td>
-                        <td className="px-2 py-1.5 text-right font-bold text-sm">
+                        <td className="px-2 py-1 text-right font-bold">
                           {formatRupiah(tt.totalNominal)}
                         </td>
                       </tr>
                     </tbody>
                   </table>
 
-                  {/* Area Tanda Tangan */}
-                  <div className="grid grid-cols-2 gap-8 text-xs mt-4">
+                  <div className="grid grid-cols-2 gap-8 text-xs mt-2">
                     <div className="text-center">
                       <div>Menyerahkan,</div>
-                      <div className="mt-10 font-bold">
+                      <div className="mt-7 font-bold">
                         ( ........................................ )
                       </div>
                     </div>
                     <div className="text-center">
                       <div>Penerima,</div>
-                      <div className="mt-10 font-bold">
+                      <div className="mt-7 font-bold">
                         ( ........................................ )
                       </div>
                     </div>
                   </div>
 
-                  {/* Footer Email Pelaporan */}
-                  <div className="mt-3 pt-1.5 border-t border-black text-[10px] flex justify-between">
+                  <div className="mt-2 pt-1 border-t border-black text-[10px] flex justify-between">
                     <span className="font-bold italic">
                       Note : Tanda terima harap di / E-mail :{' '}
                       {settings.emailFooterTT}
@@ -1244,30 +1528,30 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      8 + settings.printerKalibrasi.offsetAtasMm
+                      6 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
-                      10 + settings.printerKalibrasi.offsetKiriMm
+                      8 + settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className="bg-white rounded-xl border border-slate-300 shadow-xs p-6 font-mono text-black print-sheet-half"
+                  className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 font-mono text-black print-sheet-half"
                 >
-                  <div className="flex items-start justify-between border-b-2 border-black pb-2 mb-3">
+                  <div className="flex items-start justify-between border-b-2 border-black pb-1.5 mb-2">
                     <div className="flex items-center gap-3">
                       {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
                         settings.logoBase64 && (
                           <img
                             src={settings.logoBase64}
                             alt="Logo"
-                            className="h-10 w-auto object-contain"
+                            className="h-9 w-auto object-contain"
                           />
                         )}
                       <div>
-                        <div className="text-sm font-bold uppercase">
+                        <div className="text-xs font-bold uppercase">
                           {settings.namaPerusahaan}
                         </div>
-                        <div className="text-lg font-bold tracking-widest uppercase">
+                        <div className="text-base font-bold tracking-widest uppercase">
                           K W I T A N S I
                         </div>
                       </div>
@@ -1279,7 +1563,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     </div>
                   </div>
 
-                  <div className="space-y-2 text-xs mb-4">
+                  <div className="space-y-1.5 text-xs mb-3">
                     <div className="grid grid-cols-12 items-baseline">
                       <div className="col-span-3 font-bold">
                         Sudah Terima Dari
@@ -1290,7 +1574,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     </div>
                     <div className="grid grid-cols-12 items-baseline">
                       <div className="col-span-3 font-bold">Banyaknya Uang</div>
-                      <div className="col-span-9 border border-black px-2.5 py-1.5 font-bold italic">
+                      <div className="col-span-9 border border-black px-2 py-1 font-bold italic">
                         {kw.terbilangText}
                       </div>
                     </div>
@@ -1302,15 +1586,15 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-end justify-between mt-6 pt-2 border-t border-black">
+                  <div className="flex items-end justify-between mt-4 pt-2 border-t border-black">
                     <div>
-                      <div className="border-2 border-black px-4 py-2 inline-block">
+                      <div className="border-2 border-black px-3 py-1.5 inline-block">
                         <span className="text-xs font-bold mr-2">JUMLAH :</span>
-                        <span className="text-base font-bold">
+                        <span className="text-sm font-bold">
                           {formatRupiah(kw.totalNominal)}
                         </span>
                       </div>
-                      <div className="text-[10px] mt-2">
+                      <div className="text-[10px] mt-1.5">
                         Konfirmasi Pembayaran: {settings.emailFooterTT}
                       </div>
                     </div>
@@ -1320,11 +1604,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         {settings.kotaKwitansi}, {formatTanggalIndo(kw.tanggal)}
                       </div>
                       {kw.wajibMaterai ? (
-                        <div className="my-2 mx-auto w-24 h-10 border border-dashed border-black flex items-center justify-center text-[10px] font-bold">
+                        <div className="my-1.5 mx-auto w-24 h-9 border border-dashed border-black flex items-center justify-center text-[10px] font-bold">
                           MATERAI Rp 10.000
                         </div>
                       ) : (
-                        <div className="my-6" />
+                        <div className="my-5" />
                       )}
                       <div className="font-bold">
                         ( {settings.penandatanganKwitansi} )
@@ -1339,7 +1623,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           {/* TAB 2: RAW ESC/P 80-COLUMN MONOSPACE */}
           {activeOutputTab === 'escp' && (
             <div className="bg-slate-950 text-emerald-400 rounded-xl border border-slate-800 p-4 font-mono text-xs overflow-x-auto no-print">
-              <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-800 text-[11px] text-slate-400">
+              <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-800 text-xs text-slate-400">
                 <span>
                   PREVIEW STREAM RAW ESC/P 80-KOLOM (EPSON LX-300+II • 300+ CPS)
                 </span>
@@ -1355,42 +1639,90 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             </div>
           )}
 
-          {/* TAB 3: GABUNG PDF (PDF-LIB CLIENT-SIDE) */}
+          {/* TAB 3: GABUNG PDF (PDF-LIB CLIENT-SIDE, PER PELANGGAN) */}
           {activeOutputTab === 'pdf' && (
             <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-4 no-print">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Gabung 1 File PDF Tukar Faktur Online (100% Client-Side)
+                    Gabung PDF Tukar Faktur Online (1 File PDF per Pelanggan)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Otomatis membuat halaman vektor Tanda Terima + Kwitansi di
-                    halaman pertama, lalu menggabungkannya dengan PDF Faktur
-                    Pajak / Invoice / PO yang Anda unggah.
+                    Lampiran PDF diikat ke masing-masing pelanggan agar tidak
+                    tercampur, dan nomor Kwitansi otomatis dikunci saat diunduh.
                   </p>
                 </div>
-                <button
-                  onClick={handleDownloadMergedPdf}
-                  disabled={isGeneratingPdf || selectedInvoices.length === 0}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer shadow-xs"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {isGeneratingPdf
-                    ? 'Menggabungkan PDF...'
-                    : 'Unduh 1 PDF Gabungan'}
-                </button>
+                <div className="flex items-center gap-2">
+                  {customerGroups.length > 1 && (
+                    <button
+                      onClick={() => handleDownloadMergedPdf()}
+                      disabled={
+                        isGeneratingPdf || selectedInvoices.length === 0
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Unduh Semua ({customerGroups.length} PDF Pelanggan)
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleDownloadMergedPdf(activePdfCustomer)}
+                    disabled={
+                      isGeneratingPdf ||
+                      selectedInvoices.length === 0 ||
+                      !activePdfCustomer
+                    }
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer shadow-xs"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {isGeneratingPdf
+                      ? 'Mengunci Nomor & Menggabungkan...'
+                      : `Kunci Nomor & Unduh PDF (${
+                          activePdfCustomer.slice(0, 18) || 'Pelanggan'
+                        })`}
+                  </button>
+                </div>
               </div>
+
+              {/* Pemilih Pelanggan untuk Lampiran PDF */}
+              {customerGroups.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-100 rounded-lg">
+                  <span className="text-xs font-bold text-slate-700">
+                    Atur Lampiran PDF untuk Pelanggan:
+                  </span>
+                  {customerGroups.map((cg) => {
+                    const count = (
+                      pdfAttachmentsByCustomer[cg.namaPelanggan] || []
+                    ).length;
+                    return (
+                      <button
+                        key={cg.namaPelanggan}
+                        type="button"
+                        onClick={() => setActivePdfCustomer(cg.namaPelanggan)}
+                        className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                          activePdfCustomer === cg.namaPelanggan
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {cg.namaPelanggan} ({count} Lampiran)
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Dropzone Upload PDF */}
               <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50 hover:bg-slate-100/70 transition-colors cursor-pointer">
                 <Upload className="w-6 h-6 text-indigo-600 mb-1.5" />
                 <span className="text-xs font-bold text-slate-800">
-                  Klik untuk Upload File PDF Pendukung (SI, Faktur Pajak, PO,
-                  DO, BTB)
+                  Klik untuk Upload Lampiran PDF Khusus{' '}
+                  <span className="text-indigo-700">
+                    {activePdfCustomer || 'Pelanggan'}
+                  </span>
                 </span>
-                <span className="text-[11px] text-slate-500 mt-0.5">
-                  Bisa pilih banyak file PDF sekaligus • Diproses langsung di
-                  browser
+                <span className="text-xs text-slate-500 mt-0.5">
+                  SI, Faktur Pajak, PO, DO, BTB • Diproses 100% di browser
                 </span>
                 <input
                   type="file"
@@ -1404,40 +1736,38 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               {/* Urutan Halaman Bundel */}
               <div className="space-y-2">
                 <div className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Urutan Halaman di Dalam PDF Gabungan:
+                  Urutan Halaman PDF untuk {activePdfCustomer}:
                 </div>
 
-                {tandaTerimaGroups.length > 0 && (
+                {tandaTerimaGroups.some(
+                  (t) => t.namaPelanggan === activePdfCustomer
+                ) && (
                   <div className="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2 font-semibold text-blue-950">
                       <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                      <span>
-                        Halaman 1: Tanda Terima Faktur (
-                        {tandaTerimaGroups.length} Halaman)
-                      </span>
+                      <span>Halaman 1: Tanda Terima Faktur</span>
                     </div>
-                    <span className="text-[11px] font-mono text-blue-700">
+                    <span className="text-xs font-mono text-blue-700">
                       Otomatis
                     </span>
                   </div>
                 )}
 
-                {kwitansiGroups.length > 0 && (
+                {kwitansiGroups.some(
+                  (k) => k.namaPelanggan === activePdfCustomer
+                ) && (
                   <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2 font-semibold text-emerald-950">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>
-                        Halaman Berikutnya: Kwitansi Resmi (
-                        {kwitansiGroups.length} Lembar)
-                      </span>
+                      <span>Halaman Berikutnya: Kwitansi Resmi</span>
                     </div>
-                    <span className="text-[11px] font-mono text-emerald-700">
+                    <span className="text-xs font-mono text-emerald-700">
                       Otomatis
                     </span>
                   </div>
                 )}
 
-                {pdfAttachments.map((att, idx) => (
+                {currentCustomerAttachments.map((att, idx) => (
                   <div
                     key={att.id}
                     className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between text-xs"
@@ -1448,8 +1778,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         <div className="font-semibold text-slate-800">
                           {att.name}
                         </div>
-                        <div className="text-[10px] text-slate-500">
-                          Lampiran PDF • {(att.size / 1024).toFixed(1)} KB
+                        <div className="text-xs text-slate-500">
+                          Lampiran {activePdfCustomer} •{' '}
+                          {(att.size / 1024).toFixed(1)} KB
                         </div>
                       </div>
                     </div>
@@ -1457,6 +1788,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       <button
                         onClick={() => moveAttachment(idx, -1)}
                         disabled={idx === 0}
+                        aria-label="Geser lampiran naik"
                         className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                         title="Geser Naik"
                       >
@@ -1464,18 +1796,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       </button>
                       <button
                         onClick={() => moveAttachment(idx, 1)}
-                        disabled={idx === pdfAttachments.length - 1}
+                        disabled={idx === currentCustomerAttachments.length - 1}
+                        aria-label="Geser lampiran turun"
                         className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                         title="Geser Turun"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() =>
-                          setPdfAttachments((prev) =>
-                            prev.filter((item) => item.id !== att.id)
-                          )
-                        }
+                        onClick={() => removeAttachment(att.id)}
+                        aria-label="Hapus lampiran PDF"
                         className="p-1 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
                         title="Hapus PDF"
                       >

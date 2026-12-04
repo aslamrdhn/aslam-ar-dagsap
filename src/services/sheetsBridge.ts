@@ -1,29 +1,40 @@
 import { CustomerMaster, InvoiceRecord, StatusFaktur, TipeKegiatan } from '../types';
 import { getInfoHariIni, parseTopHari } from '../utils/terbilang';
 
-const LS_WEBAPP_URL_KEY = 'dee_ar_sheets_webapp_url';
-const LS_SECRET_KEY = 'dee_ar_sheets_secret_key';
+/**
+ * Token sesi Admin disimpan HANYA di memori JS (tidak pernah di localStorage / sessionStorage)
+ */
+let memorySessionToken = '';
 
-export const DEFAULT_USER_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbxAow2k7kz1xj-JCgKebQ-NFujzAX9xuE6UtsRHIvPZAV1UBg56MliKTW_z560siGMsWQ/exec';
+export function getAuthToken(): string {
+  return memorySessionToken;
+}
 
-export const DEFAULT_USER_DEV_URL =
-  'https://script.google.com/macros/s/AKfycbxOj5-UZgh7K1LEkkb5ZUl88W2ksJvFuE6MhPDTDdMz/dev';
+export function setAuthToken(token: string): void {
+  memorySessionToken = token;
+}
 
-export const DEFAULT_SECRET_KEY_HINT = 'aslam1478';
+export function clearAuthToken(): void {
+  memorySessionToken = '';
+}
 
-export interface SheetsConnectionConfig {
-  webAppUrl: string;
-  secretKey: string;
+export interface ServerAuthStatus {
+  ok: boolean;
+  authenticated: boolean;
+  requiresBootstrap: boolean;
+  hasServerSheetsConfig: boolean;
+  maskedUrl: string;
 }
 
 export type DiagnosisErrorType =
   | 'NONE'
+  | 'UNAUTHORIZED_SESSION'
   | 'DEV_URL_USED'
   | 'GOOGLE_LOGIN_REDIRECT'
   | 'SECRET_KEY_MISMATCH'
   | 'STANDALONE_NULL_SHEET'
   | 'HTML_ERROR_RESPONSE'
+  | 'SSRF_BLOCKED'
   | 'NETWORK_ERROR';
 
 export interface SheetsDiagnosisResult {
@@ -31,12 +42,16 @@ export interface SheetsDiagnosisResult {
   errorType: DiagnosisErrorType;
   httpStatus?: number;
   message: string;
-  technicalDetail?: string;
   sheets?: string[];
+  counters?: {
+    counterKwitansi?: number;
+    counterTT?: number;
+  };
 }
 
 export interface SheetWriteBackUpdate {
   rowIndex?: number;
+  sheetName?: string;
   noFaktur: string;
   noKwitansi?: string;
   noTandaTerima?: string;
@@ -52,31 +67,6 @@ export interface SheetWriteBackUpdate {
   catatan?: string;
 }
 
-export function getSheetsConfig(): SheetsConnectionConfig {
-  const storedUrl = localStorage.getItem(LS_WEBAPP_URL_KEY);
-  const storedKey = localStorage.getItem(LS_SECRET_KEY);
-  return {
-    webAppUrl:
-      storedUrl !== null && storedUrl.trim() !== ''
-        ? storedUrl.trim()
-        : DEFAULT_USER_WEBAPP_URL,
-    secretKey:
-      storedKey !== null && storedKey.trim() !== ''
-        ? storedKey.trim()
-        : DEFAULT_SECRET_KEY_HINT,
-  };
-}
-
-export function saveSheetsConfig(cfg: SheetsConnectionConfig): void {
-  localStorage.setItem(LS_WEBAPP_URL_KEY, (cfg.webAppUrl || '').trim());
-  localStorage.setItem(LS_SECRET_KEY, (cfg.secretKey || '').trim());
-}
-
-export function isSheetsConfigured(): boolean {
-  const { webAppUrl } = getSheetsConfig();
-  return Boolean(webAppUrl && webAppUrl.startsWith('https://'));
-}
-
 export function sanitizeInvoiceId(noFaktur: string): string {
   return (
     (noFaktur || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) ||
@@ -85,7 +75,7 @@ export function sanitizeInvoiceId(noFaktur: string): string {
 }
 
 /**
- * Fallback clipboard universal yang bekerja di dalam iframe
+ * Fallback clipboard universal
  */
 export async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -94,7 +84,7 @@ export async function copyTextSafe(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // lanjut ke fallback execCommand
+    // fallback ke execCommand
   }
 
   try {
@@ -115,14 +105,24 @@ export async function copyTextSafe(text: string): Promise<boolean> {
 }
 
 /**
- * Parser Angka Universal dari Google Sheets / Excel
+ * Parser Angka Universal dari Google Sheets / Excel:
+ * - Mendukung angka negatif: "-500.000", "-Rp 500.000", atau format akuntansi "(500.000)" -> -500000
+ * - Mendukung desimal 1 atau 2 digit: "1500000.5" -> 1500001, "Rp 618,368.03" -> 618368
+ * - Mendukung pemisah ribuan ribuan titik/koma: "857.100" -> 857100, "1,375,400" -> 1375400
  */
 export function parseSheetNumber(raw: unknown): number {
   if (typeof raw === 'number') return isNaN(raw) ? 0 : Math.round(raw);
-  const s = String(raw ?? '').trim();
-  if (!s) return 0;
+  const rawStr = String(raw ?? '').trim();
+  if (!rawStr) return 0;
 
-  const clean = s.replace(/(Rp|IDR|\s|"|')/gi, '');
+  const isNegative =
+    rawStr.includes('-') || /^\s*\(.*\)\s*$/.test(rawStr);
+  const sign = isNegative ? -1 : 1;
+
+  const clean = rawStr.replace(/(Rp|IDR|\s|"|'|\(|\)|-|\+)/gi, '');
+  if (!clean) return 0;
+
+  // Kasus 1: Mengandung koma DAN titik sekaligus (misal "618,368.03" atau "618.368,03")
   if (clean.includes(',') && clean.includes('.')) {
     const lastComma = clean.lastIndexOf(',');
     const lastDot = clean.lastIndexOf('.');
@@ -130,33 +130,82 @@ export function parseSheetNumber(raw: unknown): number {
       const intPart = clean.slice(0, lastDot).replace(/,/g, '');
       const decPart = clean.slice(lastDot + 1);
       const val = parseFloat(`${intPart}.${decPart}`);
-      return isNaN(val) ? 0 : Math.round(val);
+      return isNaN(val) ? 0 : sign * Math.round(val);
     } else {
       const intPart = clean.slice(0, lastComma).replace(/\./g, '');
       const decPart = clean.slice(lastComma + 1);
       const val = parseFloat(`${intPart}.${decPart}`);
-      return isNaN(val) ? 0 : Math.round(val);
+      return isNaN(val) ? 0 : sign * Math.round(val);
     }
   }
 
-  if (/^[0-9]+([.,][0-9]{2})$/.test(clean)) {
-    return Math.round(parseFloat(clean.replace(',', '.')));
+  // Kasus 2: Hanya ada 1 titik atau 1 koma dengan 1-2 digit di belakangnya (desimal, misal "1500000.5" atau "1250.75")
+  const singleDecimalMatch = clean.match(/^(\d+)[.,](\d{1,2})$/);
+  if (singleDecimalMatch) {
+    const val = parseFloat(`${singleDecimalMatch[1]}.${singleDecimalMatch[2]}`);
+    return isNaN(val) ? 0 : sign * Math.round(val);
   }
 
+  // Kasus 3: Pemisah ribuan (misal "857.100" atau "15.058.252")
   const digits = clean.replace(/[^\d]/g, '');
-  return parseInt(digits || '0', 10);
+  const parsed = parseInt(digits || '0', 10);
+  return isNaN(parsed) ? 0 : sign * parsed;
 }
 
+const INDO_MONTH_MAP: Record<string, string> = {
+  jan: '01',
+  januari: '01',
+  january: '01',
+  feb: '02',
+  februari: '02',
+  february: '02',
+  mar: '03',
+  maret: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  mei: '05',
+  may: '05',
+  jun: '06',
+  juni: '06',
+  june: '06',
+  jul: '07',
+  juli: '07',
+  july: '07',
+  agu: '08',
+  ags: '08',
+  agustus: '08',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  okt: '10',
+  oktober: '10',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  nop: '11',
+  nopember: '11',
+  des: '12',
+  desember: '12',
+  dec: '12',
+  december: '12',
+};
+
 /**
- * Normalisasi Tanggal dari Google Sheets (ISO, DD/MM/YYYY, YYYY-MM-DD)
+ * Normalisasi Tanggal dari Google Sheets / Excel:
+ * Mendukung ISO (YYYY-MM-DD), DD/MM/YYYY, dan bulan teks Indonesia ("05-Des-26", "1 Desember 2026").
+ * Jika tidak valid, mengembalikan fallbackYmd (kirim '' untuk mendeteksi tanggal tidak valid).
  */
-export function parseSheetDate(raw: unknown, fallbackYmd?: string): string {
-  const fb = fallbackYmd !== undefined ? fallbackYmd : getInfoHariIni().ymd;
-  if (!raw) return fb;
+export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
+  if (!raw) return fallbackYmd;
   const s = String(raw).trim();
-  if (!s) return fb;
+  if (!s) return fallbackYmd;
 
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
   if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
     const d = new Date(s);
     if (!isNaN(d.getTime())) {
@@ -167,35 +216,129 @@ export function parseSheetDate(raw: unknown, fallbackYmd?: string): string {
     }
   }
 
+  // Format YYYY/MM/DD atau YYYY-M-D
   const ymdSlash = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
   if (ymdSlash) {
-    return `${ymdSlash[1]}-${ymdSlash[2].padStart(2, '0')}-${ymdSlash[3].padStart(2, '0')}`;
+    const m = Number(ymdSlash[2]);
+    const d = Number(ymdSlash[3]);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${ymdSlash[1]}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
   }
 
+  // Format DD/MM/YYYY atau DD-MM-YY
   const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
   if (dmy) {
-    const d = dmy[1].padStart(2, '0');
-    const mo = dmy[2].padStart(2, '0');
+    const dayNum = Number(dmy[1]);
+    const monthNum = Number(dmy[2]);
     let y = dmy[3];
     if (y.length === 2) y = '20' + y;
-    return `${y}-${mo}-${d}`;
+    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+      return `${y}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    }
   }
 
-  return fb;
+  // Format dengan nama bulan Indonesia/Inggris: "05-Des-26", "1 Desember 2026", "15/Agu/2026"
+  const namedMonth = s.match(
+    /^(\d{1,2})[\s\-\/.,]+([a-zA-Z]+)[\s\-\/.,]+(\d{2,4})$/
+  );
+  if (namedMonth) {
+    const dayNum = Number(namedMonth[1]);
+    const monthKey = namedMonth[2].toLowerCase();
+    let y = namedMonth[3];
+    if (y.length === 2) y = '20' + y;
+    const mappedMonth = INDO_MONTH_MAP[monthKey];
+    if (mappedMonth && dayNum >= 1 && dayNum <= 31) {
+      return `${y}-${mappedMonth}-${String(dayNum).padStart(2, '0')}`;
+    }
+  }
+
+  return fallbackYmd;
 }
 
-function pickField(obj: Record<string, unknown>, candidates: string[]): unknown {
+/**
+ * Parser Status Faktur yang memeriksa kata negatif/pending terlebih dahulu dengan word-boundary (\b)
+ * sehingga "Pending - dokumen kurang" atau "Belum berhasil TF" tidak pernah salah terbaca sebagai "Berhasil TF".
+ */
+export function parseSheetStatus(raw: unknown, hasTanggalDibawa = false): StatusFaktur {
+  const stStr = String(raw ?? '').toLowerCase().trim();
+  if (!stStr) {
+    return hasTanggalDibawa ? 'Dibawa Kolektor' : 'Siap Jalan';
+  }
+  if (/\b(pending|tolak|ditolak|revisi|kurang|belum|tidak|gagal|retur|batal|selisih)\b/i.test(stStr)) {
+    return 'Pending';
+  }
+  if (/\b(arsip|lunas)\b/i.test(stStr)) {
+    return 'Selesai / Arsip';
+  }
+  if (/\b(berhasil|selesai tf|ok|done)\b/i.test(stStr)) {
+    return 'Berhasil TF';
+  }
+  if (/\b(tunggu tt|tt balik)\b/i.test(stStr)) {
+    return 'Tunggu TT Balik';
+  }
+  if (/\b(online)\b/i.test(stStr)) {
+    return 'Proses Online';
+  }
+  if (/\b(dibawa|jalan)\b/i.test(stStr) || hasTanggalDibawa) {
+    return 'Dibawa Kolektor';
+  }
+  return 'Siap Jalan';
+}
+
+const HARI_KERJA = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'];
+const KODE_HARI = ['sen', 'sel', 'rab', 'kam', 'jum'];
+
+/**
+ * Parser Jadwal Hari Tukar Faktur:
+ * Mendukung rentang "Senin - Jumat", "Senin s/d Kamis", "Sen-Jum" maupun daftar hari "Selasa & Kamis".
+ */
+export function parseHariTF(raw: unknown): string[] {
+  const s = String(raw ?? '').toLowerCase().trim();
+  if (!s || s.includes('setiap hari') || s.includes('all day')) {
+    return [...HARI_KERJA];
+  }
+
+  const rangeMatch = s.match(
+    /(sen|sel|rab|kam|jum)[a-z']*\s*(?:-|–|—|s\/d|sd|sampai|hingga|to)\s*(sen|sel|rab|kam|jum)/i
+  );
+  if (rangeMatch) {
+    const startIdx = KODE_HARI.indexOf(rangeMatch[1].toLowerCase());
+    const endIdx = KODE_HARI.indexOf(rangeMatch[2].toLowerCase());
+    if (startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx) {
+      return HARI_KERJA.slice(startIdx, endIdx + 1);
+    }
+  }
+
+  const list = HARI_KERJA.filter((_, i) => s.includes(KODE_HARI[i]));
+  return list.length > 0 ? list : [...HARI_KERJA];
+}
+
+function pickField(
+  obj: Record<string, unknown>,
+  candidates: string[],
+  excludeSubstrings: string[] = []
+): unknown {
   const keys = Object.keys(obj);
+  const isExcluded = (k: string) => {
+    const lk = k.toLowerCase();
+    return excludeSubstrings.some((ex) => lk.includes(ex.toLowerCase()));
+  };
+
   for (const cand of candidates) {
     const lowerCand = cand.toLowerCase();
-    const exactKey = keys.find((k) => k.toLowerCase().trim() === lowerCand);
+    const exactKey = keys.find(
+      (k) => !isExcluded(k) && k.toLowerCase().trim() === lowerCand
+    );
     if (exactKey !== undefined && obj[exactKey] !== undefined && obj[exactKey] !== '') {
       return obj[exactKey];
     }
   }
   for (const cand of candidates) {
     const lowerCand = cand.toLowerCase();
-    const partialKey = keys.find((k) => k.toLowerCase().includes(lowerCand));
+    const partialKey = keys.find(
+      (k) => !isExcluded(k) && k.toLowerCase().includes(lowerCand)
+    );
     if (partialKey !== undefined && obj[partialKey] !== undefined && obj[partialKey] !== '') {
       return obj[partialKey];
     }
@@ -209,15 +352,21 @@ export function normalizeSheetRowToInvoice(
   sheetName: string
 ): InvoiceRecord | null {
   const { ymd } = getInfoHariIni();
-  const noFakturRaw = pickField(raw, [
-    'noFaktur',
-    'no_faktur',
-    'nomor faktur',
-    'no faktur',
-    'no. faktur',
-    'invoice',
-    'faktur',
-  ]);
+  // Kecualikan kolom yang mengandung "tgl" atau "tanggal" agar "Tanggal Faktur" tidak pernah dibaca sebagai "No. Faktur"
+  const noFakturRaw = pickField(
+    raw,
+    [
+      'noFaktur',
+      'no_faktur',
+      'nomor faktur',
+      'no faktur',
+      'no. faktur',
+      'no invoice',
+      'nomor invoice',
+      'invoice',
+    ],
+    ['tgl', 'tanggal', 'date', 'nilai', 'nominal']
+  );
   const noFaktur = String(noFakturRaw ?? '').trim();
   if (!noFaktur) return null;
 
@@ -229,7 +378,8 @@ export function normalizeSheetRowToInvoice(
     'tanggal',
     'tgl',
   ]);
-  const tglFaktur = parseSheetDate(tglRaw, ymd);
+  const parsedTgl = parseSheetDate(tglRaw, '');
+  const tglFaktur = parsedTgl || ymd;
 
   const pelangganRaw = pickField(raw, [
     'namaPelanggan',
@@ -271,7 +421,7 @@ export function normalizeSheetRowToInvoice(
   }
 
   const dibawaRaw = pickField(raw, ['tanggalDibawa', 'tgl dibawa', 'tanggal dibawa', 'dibawa']);
-  const tanggalDibawa = dibawaRaw ? parseSheetDate(dibawaRaw, '') : undefined;
+  const tanggalDibawa = dibawaRaw ? parseSheetDate(dibawaRaw, '') || undefined : undefined;
 
   const kwRaw = pickField(raw, [
     'noKwitansi',
@@ -280,7 +430,8 @@ export function normalizeSheetRowToInvoice(
     'no kwitansi',
     'kwitansi',
   ]);
-  const noKwitansi = kwRaw ? String(kwRaw).trim() : undefined;
+  const rawKwStr = kwRaw ? String(kwRaw).trim() : '';
+  const noKwitansi = rawKwStr && rawKwStr !== 'TT-CETAK' ? rawKwStr : undefined;
 
   const ttRaw = pickField(raw, [
     'noTandaTerima',
@@ -292,24 +443,7 @@ export function normalizeSheetRowToInvoice(
   const noTandaTerima = ttRaw ? String(ttRaw).trim() : undefined;
 
   const statusRaw = pickField(raw, ['status', 'hasil', 'keterangan hasil', 'status tf']);
-  const stStr = String(statusRaw ?? '').toLowerCase();
-  let status: StatusFaktur = 'Siap Jalan';
-  if (
-    stStr.includes('berhasil') ||
-    stStr.includes('selesai tf') ||
-    stStr.includes('ok') ||
-    stStr.includes('done')
-  ) {
-    status = 'Berhasil TF';
-  } else if (stStr.includes('pending') || stStr.includes('tolak') || stStr.includes('revisi')) {
-    status = 'Pending';
-  } else if (stStr.includes('online')) {
-    status = 'Proses Online';
-  } else if (stStr.includes('arsip')) {
-    status = 'Selesai / Arsip';
-  } else if (tanggalDibawa) {
-    status = 'Dibawa Kolektor';
-  }
+  const status = parseSheetStatus(statusRaw, Boolean(tanggalDibawa));
 
   const alasanRaw = pickField(raw, ['alasanPending', 'alasan', 'catatan', 'kendala', 'keterangan']);
   const catatan = alasanRaw ? String(alasanRaw).trim() : undefined;
@@ -321,7 +455,7 @@ export function normalizeSheetRowToInvoice(
   const rowIndex = rowIndexRaw ? Number(rowIndexRaw) : idx + 2;
 
   return {
-    id: `${sanitizeInvoiceId(noFaktur)}_${rowIndex}`,
+    id: `${sanitizeInvoiceId(noFaktur)}_${sheetName}_${rowIndex}`,
     rowIndex,
     sheetName,
     noFaktur,
@@ -329,23 +463,24 @@ export function normalizeSheetRowToInvoice(
     namaPelanggan,
     nominal,
     asalLokasi,
-    verifikasiPajak: true,
+    // Jangan tandai verifikasi pajak / dokumen fisik lengkap secara palsu saat baru diimpor
+    verifikasiPajak: Boolean(raw.verifikasiPajak === true || raw.verifikasiPajak === 'TRUE'),
     cekDokumen: {
-      siAsli: true,
-      siCopy: false,
-      doAsli: true,
-      doCopy: false,
-      po: false,
-      btb: false,
+      siAsli: Boolean(raw.siAsli === true),
+      siCopy: Boolean(raw.siCopy === true),
+      doAsli: Boolean(raw.doAsli === true),
+      doCopy: Boolean(raw.doCopy === true),
+      po: Boolean(raw.po === true),
+      btb: Boolean(raw.btb === true),
     },
     kolektor,
     tipeKegiatan,
     tanggalDibawa,
     status,
-    noKwitansi: noKwitansi || undefined,
-    noTandaTerima: noTandaTerima || undefined,
+    noKwitansi,
+    noTandaTerima,
     alasanPending: status === 'Pending' ? catatan : undefined,
-    catatan,
+    catatan: !parsedTgl && tglRaw ? `[Periksa Tgl: ${String(tglRaw)}] ${catatan || ''}`.trim() : catatan,
     timeline: [
       {
         timestamp: new Date().toISOString(),
@@ -389,18 +524,8 @@ export function normalizeSheetRowToCustomer(
       ? 'Tidak Wajib'
       : 'Gabung';
 
-  const hariRaw = String(
-    pickField(raw, ['hariTF', 'hari', 'jadwal', 'hari tf']) ?? 'Senin - Jumat'
-  );
-  const hariList: string[] = [];
-  if (/sen/i.test(hariRaw)) hariList.push('Senin');
-  if (/sel/i.test(hariRaw)) hariList.push('Selasa');
-  if (/rab/i.test(hariRaw)) hariList.push('Rabu');
-  if (/kam/i.test(hariRaw)) hariList.push('Kamis');
-  if (/jum/i.test(hariRaw)) hariList.push('Jumat');
-  if (hariList.length === 0) {
-    hariList.push('Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat');
-  }
+  const hariRaw = pickField(raw, ['hariTF', 'hari', 'jadwal', 'hari tf']) ?? 'Senin - Jumat';
+  const hariList = parseHariTF(hariRaw);
 
   const jamRaw = pickField(raw, ['jamTF', 'jam', 'jam tf']);
   const emailRaw = pickField(raw, ['email', 'emailAtauPortalOnline', 'portal']);
@@ -431,16 +556,142 @@ export function normalizeSheetRowToCustomer(
   };
 }
 
+// ==================== API AUTH & SERVER PROXY CALLS ====================
+
+function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (memorySessionToken) {
+    headers['Authorization'] = `Bearer ${memorySessionToken}`;
+  }
+  return headers;
+}
+
+export async function fetchServerAuthStatus(): Promise<ServerAuthStatus> {
+  try {
+    const res = await fetch('/api/auth/status', {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        authenticated: false,
+        requiresBootstrap: true,
+        hasServerSheetsConfig: false,
+        maskedUrl: '',
+      };
+    }
+    return await res.json();
+  } catch {
+    return {
+      ok: false,
+      authenticated: false,
+      requiresBootstrap: true,
+      hasServerSheetsConfig: false,
+      maskedUrl: '',
+    };
+  }
+}
+
+export async function claimInitialAdminPasscode(
+  passcode: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetch('/api/auth/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    const json = await res.json();
+    if (res.ok && json.ok && json.token) {
+      setAuthToken(json.token);
+      return { ok: true, message: json.message || 'Kode akses berhasil diklaim.' };
+    }
+    return { ok: false, message: json.error || 'Gagal mengklaim kode akses.' };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Gagal menghubungi server.',
+    };
+  }
+}
+
+export async function loginAdminPasscode(
+  passcode: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    const json = await res.json();
+    if (res.ok && json.ok && json.token) {
+      setAuthToken(json.token);
+      return { ok: true, message: json.message || 'Login berhasil.' };
+    }
+    return { ok: false, message: json.error || 'Kode akses salah.' };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Gagal menghubungi server.',
+    };
+  }
+}
+
+export async function logoutAdminSession(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+  } finally {
+    clearAuthToken();
+  }
+}
+
+export async function saveServerSheetsConfig(params: {
+  webAppUrl?: string;
+  secretKey?: string;
+  disconnect?: boolean;
+}): Promise<{ ok: boolean; message: string; maskedUrl?: string }> {
+  try {
+    const res = await fetch('/api/sheets-config', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      return { ok: false, message: json.error || 'Gagal menyimpan konfigurasi di server.' };
+    }
+    return {
+      ok: true,
+      message: json.message || 'Konfigurasi Google Sheets disimpan di server.',
+      maskedUrl: json.maskedUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Gagal menghubungi server.',
+    };
+  }
+}
+
 /**
- * Helper terpusat untuk memanggil Google Apps Script melalui:
- * 1. Backend Proxy `/api/sheets-proxy` (Bebas CORS & bisa mendeteksi redirect 302 Login Google)
- * 2. Fallback Direct Browser Fetch (jika di-deploy statis)
+ * Pemanggilan Tunggal ke `/api/sheets-proxy` (TANPA retry otomatis yang bisa menggandakan baris POST)
  */
-async function callAppsScriptBridge(params: {
-  webAppUrl: string;
-  method: 'GET' | 'POST';
-  queryParams?: Record<string, string>;
-  payload?: unknown;
+async function callServerSheetsProxy(payload: {
+  action: string;
+  sheetName?: string;
+  rows?: unknown[];
+  updates?: SheetWriteBackUpdate[];
+  kwitansiCount?: number;
+  ttCount?: number;
+  overrideUrl?: string;
+  overrideKey?: string;
 }): Promise<{
   ok: boolean;
   errorType: DiagnosisErrorType;
@@ -448,152 +699,62 @@ async function callAppsScriptBridge(params: {
   error?: string;
   data?: Record<string, unknown>;
 }> {
-  const { webAppUrl, method, queryParams = {}, payload } = params;
-  const cleanUrl = webAppUrl.trim();
-
-  // Deteksi dini jika user memasukkan link /dev (Test Deployment)
-  const isDevUrl = cleanUrl.endsWith('/dev') || cleanUrl.includes('/dev?');
-
-  // 1. Coba lewat Backend Proxy (/api/sheets-proxy)
   try {
-    const proxyRes = await fetch('/api/sheets-proxy', {
+    const res = await fetch('/api/sheets-proxy', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        webAppUrl: cleanUrl,
-        method,
-        queryParams,
-        payload,
-      }),
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
     });
 
-    if (proxyRes.ok) {
-      const proxyJson = await proxyRes.json();
-      if (proxyJson.errorType === 'GOOGLE_LOGIN_REDIRECT') {
-        return {
-          ok: false,
-          errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
-          httpStatus: proxyJson.httpStatus || 302,
-          error: isDevUrl
-            ? 'Anda menggunakan URL "/dev" (Test Deployment). URL "/dev" selalu dikunci Google ke sesi login internal dan menolak koneksi aplikasi luar. Gunakan URL "/exec" dan pastikan akses disetel ke "Siapa saja".'
-            : proxyJson.error,
-        };
-      }
-
-      if (!proxyJson.ok) {
-        const errStr = String(proxyJson.error || 'Terjadi kesalahan pada Apps Script');
-        let errType: DiagnosisErrorType = 'HTML_ERROR_RESPONSE';
-        if (
-          /key|unauthorized|secret|token|forbidden|akses ditolak/i.test(errStr)
-        ) {
-          errType = 'SECRET_KEY_MISMATCH';
-        } else if (/null|getActiveSpreadsheet|openById/i.test(errStr)) {
-          errType = 'STANDALONE_NULL_SHEET';
-        }
-        return {
-          ok: false,
-          errorType: errType,
-          error: errStr,
-          data: proxyJson.data,
-        };
-      }
-
-      return {
-        ok: true,
-        errorType: 'NONE',
-        data: proxyJson.data,
-      };
-    }
-  } catch {
-    // Jika /api/sheets-proxy tidak tersedia, lanjut ke direct browser fetch
-  }
-
-  // 2. Fallback: Direct Browser Fetch
-  try {
-    const urlObj = new URL(cleanUrl);
-    Object.entries(queryParams).forEach(([k, v]) => {
-      urlObj.searchParams.set(k, v);
-    });
-
-    const directRes = await fetch(urlObj.toString(), {
-      method,
-      headers:
-        method === 'POST'
-          ? { 'Content-Type': 'text/plain;charset=utf-8' }
-          : undefined,
-      body:
-        method === 'POST' && payload !== undefined
-          ? JSON.stringify(payload)
-          : undefined,
-      redirect: 'follow',
-    });
-
-    const text = await directRes.text();
-    if (
-      text.includes('accounts.google.com') ||
-      text.includes('ServiceLogin') ||
-      text.trim().startsWith('<!doctype html>') ||
-      text.trim().startsWith('<html')
-    ) {
+    const json = await res.json();
+    if (res.status === 401 || json.errorType === 'UNAUTHORIZED_SESSION') {
       return {
         ok: false,
-        errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
-        error: isDevUrl
-          ? 'URL berakhiran "/dev" tidak bisa diakses dari luar. Gunakan URL "/exec" dengan akses "Siapa saja".'
-          : 'Akses Web App ditolak oleh Halaman Login Google (302). Pastikan di Apps Script bagian "Siapa yang memiliki akses" dipilih "Siapa saja" (pilihan paling bawah).',
+        errorType: 'UNAUTHORIZED_SESSION',
+        httpStatus: 401,
+        error: json.error || 'Silakan login sebagai Admin terlebih dahulu.',
       };
     }
 
-    const parsed = JSON.parse(text);
-    if (parsed.ok === false || parsed.error) {
-      const errMsg = String(parsed.error || parsed.message || 'Error dari script');
+    if (!res.ok || !json.ok) {
+      const errStr = String(json.error || 'Terjadi kesalahan pada Google Apps Script.');
+      let errType: DiagnosisErrorType = json.errorType || 'HTML_ERROR_RESPONSE';
+      if (/unauthorized|key|secret|token/i.test(errStr)) {
+        errType = 'SECRET_KEY_MISMATCH';
+      } else if (/null|getActiveSpreadsheet|belum terikat/i.test(errStr)) {
+        errType = 'STANDALONE_NULL_SHEET';
+      }
       return {
         ok: false,
-        errorType: /key|unauthorized|secret/i.test(errMsg)
-          ? 'SECRET_KEY_MISMATCH'
-          : 'HTML_ERROR_RESPONSE',
-        error: errMsg,
-        data: parsed,
+        errorType: errType,
+        httpStatus: json.httpStatus || res.status,
+        error: errStr,
+        data: json.data,
       };
     }
 
     return {
       ok: true,
       errorType: 'NONE',
-      data: parsed,
+      data: json.data,
     };
   } catch (err) {
     return {
       ok: false,
-      errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
-      error:
-        err instanceof Error
-          ? `Koneksi diblokir CORS / Redirect Login Google (${err.message}).`
-          : String(err),
+      errorType: 'NETWORK_ERROR',
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }
 
-export async function pingSheetsBridge(
-  customConfig?: SheetsConnectionConfig
-): Promise<SheetsDiagnosisResult> {
-  const { webAppUrl, secretKey } = customConfig || getSheetsConfig();
-  if (!webAppUrl || !webAppUrl.startsWith('https://')) {
-    return {
-      ok: false,
-      errorType: 'NETWORK_ERROR',
-      message:
-        'Web App URL belum valid (harus diawali https://script.google.com/macros/s/.../exec)',
-    };
-  }
-
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'GET',
-    queryParams: {
-      action: 'listSheets',
-      key: secretKey,
-    },
+export async function pingSheetsBridge(override?: {
+  webAppUrl?: string;
+  secretKey?: string;
+}): Promise<SheetsDiagnosisResult> {
+  const res = await callServerSheetsProxy({
+    action: 'listSheets',
+    overrideUrl: override?.webAppUrl,
+    overrideKey: override?.secretKey,
   });
 
   if (!res.ok) {
@@ -610,64 +771,41 @@ export async function pingSheetsBridge(
     ? json.sheets.map(String)
     : Array.isArray(json.data)
     ? json.data.map(String)
-    : Array.isArray(json)
-    ? (json as unknown[]).map(String)
     : [];
+
+  const counters =
+    json.counters && typeof json.counters === 'object'
+      ? (json.counters as { counterKwitansi?: number; counterTT?: number })
+      : undefined;
 
   return {
     ok: true,
     errorType: 'NONE',
-    message: `Terhubung ke Google Sheets! Ditemukan ${
-      sheets.length || 'beberapa'
-    } tab bulan (${sheets.slice(0, 4).join(', ')}).`,
+    message: `Terhubung ke Google Sheets! Ditemukan ${sheets.length} tab bulan.`,
     sheets,
+    counters,
   };
 }
 
 export async function fetchSheetTabList(): Promise<string[]> {
-  const { webAppUrl, secretKey } = getSheetsConfig();
-  if (!webAppUrl) return [];
-
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'GET',
-    queryParams: {
-      action: 'listSheets',
-      key: secretKey,
-    },
-  });
-
+  const res = await callServerSheetsProxy({ action: 'listSheets' });
   if (!res.ok) {
     throw new Error(res.error || 'Gagal mengambil daftar tab Sheets.');
   }
-
   const json = res.data || {};
   const list = Array.isArray(json.sheets)
     ? json.sheets
     : Array.isArray(json.data)
     ? json.data
-    : Array.isArray(json)
-    ? (json as unknown[])
     : [];
   return list.map(String);
 }
 
-export async function fetchSheetInvoices(
-  sheetName: string
-): Promise<InvoiceRecord[]> {
-  const { webAppUrl, secretKey } = getSheetsConfig();
-  if (!webAppUrl) return [];
-
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'GET',
-    queryParams: {
-      action: 'getData',
-      sheet: sheetName,
-      key: secretKey,
-    },
+export async function fetchSheetInvoices(sheetName: string): Promise<InvoiceRecord[]> {
+  const res = await callServerSheetsProxy({
+    action: 'getData',
+    sheetName,
   });
-
   if (!res.ok) {
     throw new Error(res.error || `Gagal membaca tab ${sheetName}.`);
   }
@@ -677,8 +815,6 @@ export async function fetchSheetInvoices(
     ? (json.rows as Record<string, unknown>[])
     : Array.isArray(json.data)
     ? (json.data as Record<string, unknown>[])
-    : Array.isArray(json)
-    ? (json as Record<string, unknown>[])
     : [];
 
   const records: InvoiceRecord[] = [];
@@ -690,18 +826,7 @@ export async function fetchSheetInvoices(
 }
 
 export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
-  const { webAppUrl, secretKey } = getSheetsConfig();
-  if (!webAppUrl) return [];
-
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'GET',
-    queryParams: {
-      action: 'getMaster',
-      key: secretKey,
-    },
-  });
-
+  const res = await callServerSheetsProxy({ action: 'getMaster' });
   if (!res.ok) {
     throw new Error(res.error || 'Gagal membaca Master Pelanggan.');
   }
@@ -711,10 +836,6 @@ export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
     ? (json.master as Record<string, unknown>[])
     : Array.isArray(json.rows)
     ? (json.rows as Record<string, unknown>[])
-    : Array.isArray(json.data)
-    ? (json.data as Record<string, unknown>[])
-    : Array.isArray(json)
-    ? (json as Record<string, unknown>[])
     : [];
 
   const list: CustomerMaster[] = [];
@@ -726,53 +847,88 @@ export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
 }
 
 /**
- * POST action=writeBack
+ * Meminta nomor urut Kwitansi & Tanda Terima secara atomik dari LockService di Google Apps Script
  */
-export async function writeBackToSheets(
-  sheetName: string,
-  updates: SheetWriteBackUpdate[]
-): Promise<{ ok: boolean; message: string }> {
-  const { webAppUrl, secretKey } = getSheetsConfig();
-  if (!webAppUrl) {
-    return { ok: false, message: 'Mode Demo Lokal (Disimpan di browser)' };
-  }
-
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'POST',
-    payload: {
-      key: secretKey,
-      action: 'writeBack',
-      sheetName,
-      updates,
-    },
+export async function issueNumbersFromSheets(
+  kwitansiCount: number,
+  ttCount: number
+): Promise<{
+  ok: boolean;
+  issuedKwSequences?: number[];
+  issuedTTSequences?: number[];
+  counterKwitansi?: number;
+  counterTT?: number;
+}> {
+  const res = await callServerSheetsProxy({
+    action: 'issueNumbers',
+    kwitansiCount,
+    ttCount,
   });
 
-  if (!res.ok) {
-    return {
-      ok: false,
-      message: res.error || 'Gagal melakukan writeBack ke Google Sheets.',
-    };
+  if (!res.ok || !res.data) {
+    return { ok: false };
   }
 
+  const d = res.data;
   return {
     ok: true,
-    message: `Berhasil menulis balik ${updates.length} baris ke tab "${sheetName}" di Google Sheets.`,
+    issuedKwSequences: Array.isArray(d.issuedKwSequences)
+      ? d.issuedKwSequences.map(Number)
+      : undefined,
+    issuedTTSequences: Array.isArray(d.issuedTTSequences)
+      ? d.issuedTTSequences.map(Number)
+      : undefined,
+    counterKwitansi:
+      typeof d.counterKwitansi === 'number' ? d.counterKwitansi : undefined,
+    counterTT: typeof d.counterTT === 'number' ? d.counterTT : undefined,
   };
 }
 
 /**
- * POST action=appendRows
+ * Menulis balik perubahan ke Google Sheets, dikelompokkan berdasarkan `inv.sheetName || defaultSheetName`
+ * agar faktur dari tab lama tidak pernah menimpa baris pada tab baru (Perbaikan D6).
  */
+export async function writeBackToSheets(
+  defaultSheetName: string,
+  updates: SheetWriteBackUpdate[]
+): Promise<{ ok: boolean; message: string }> {
+  if (updates.length === 0) {
+    return { ok: true, message: 'Tidak ada perubahan untuk ditulis.' };
+  }
+
+  // Kelompokkan berdasarkan sheetName masing-masing faktur
+  const bySheet = new Map<string, SheetWriteBackUpdate[]>();
+  updates.forEach((u) => {
+    const targetTab = (u.sheetName || defaultSheetName).trim();
+    const list = bySheet.get(targetTab) || [];
+    list.push(u);
+    bySheet.set(targetTab, list);
+  });
+
+  for (const [tabName, tabUpdates] of bySheet.entries()) {
+    const res = await callServerSheetsProxy({
+      action: 'writeBack',
+      sheetName: tabName,
+      updates: tabUpdates,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: res.error || `Gagal melakukan writeBack ke tab "${tabName}".`,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    message: `Berhasil menulis balik ${updates.length} baris ke Google Sheets.`,
+  };
+}
+
 export async function appendRowsToSheets(
   sheetName: string,
   newInvoices: InvoiceRecord[]
 ): Promise<{ ok: boolean; message: string }> {
-  const { webAppUrl, secretKey } = getSheetsConfig();
-  if (!webAppUrl) {
-    return { ok: false, message: 'Mode Demo Lokal (Disimpan di browser)' };
-  }
-
   const rows = newInvoices.map((inv) => ({
     tglFaktur: inv.tglFaktur,
     noFaktur: inv.noFaktur,
@@ -788,15 +944,10 @@ export async function appendRowsToSheets(
     catatan: inv.alasanPending || inv.catatan || '',
   }));
 
-  const res = await callAppsScriptBridge({
-    webAppUrl,
-    method: 'POST',
-    payload: {
-      key: secretKey,
-      action: 'appendRows',
-      sheetName,
-      rows,
-    },
+  const res = await callServerSheetsProxy({
+    action: 'appendRows',
+    sheetName,
+    rows,
   });
 
   if (!res.ok) {
@@ -810,41 +961,4 @@ export async function appendRowsToSheets(
     ok: true,
     message: `Berhasil menambahkan ${rows.length} faktur baru ke tab "${sheetName}" di Google Sheets.`,
   };
-}
-
-/**
- * Parser untuk "Jembatan Tab Browser":
- * Jika user membuka URL getData/listSheets di tab baru Chrome (karena masih memakai /dev atau belum set Anyone)
- * lalu menempelkan JSON hasilnya ke kotak impor instan.
- */
-export function parseManualJsonFromBrowserTab(
-  rawJsonText: string,
-  targetSheetName: string
-): {
-  sheets?: string[];
-  invoices?: InvoiceRecord[];
-  customers?: CustomerMaster[];
-} {
-  const parsed = JSON.parse(rawJsonText.trim());
-  if (Array.isArray(parsed.sheets)) {
-    return { sheets: parsed.sheets.map(String) };
-  }
-  const rows: Record<string, unknown>[] = Array.isArray(parsed.rows)
-    ? parsed.rows
-    : Array.isArray(parsed.data)
-    ? parsed.data
-    : Array.isArray(parsed)
-    ? parsed
-    : [];
-
-  if (rows.length > 0) {
-    const invoices: InvoiceRecord[] = [];
-    rows.forEach((r, idx) => {
-      const inv = normalizeSheetRowToInvoice(r, idx, targetSheetName);
-      if (inv) invoices.push(inv);
-    });
-    return { invoices };
-  }
-
-  return {};
 }
