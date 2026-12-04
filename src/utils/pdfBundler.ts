@@ -1,0 +1,569 @@
+import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { AppSettings, AturanKwitansi, InvoiceRecord } from '../types';
+import { formatRupiah, formatTanggalIndo, terbilang } from './terbilang';
+
+export interface UploadedPdfAttachment {
+  id: string;
+  name: string;
+  size: number;
+  bytes: Uint8Array;
+}
+
+export type BundleSectionType = 'TANDA_TERIMA' | 'KWITANSI' | 'ATTACHMENT';
+
+export interface BundleOrderItem {
+  id: string;
+  type: BundleSectionType;
+  label: string;
+  enabled: boolean;
+  attachmentId?: string;
+}
+
+export interface GeneratePdfBundleParams {
+  namaPelanggan: string;
+  noTandaTerima: string;
+  keteranganTT?: string;
+  aturanKwitansi: AturanKwitansi;
+  daftarNoKwitansi: string[]; // 1 nomor jika Gabung, N nomor jika Pisah
+  invoices: InvoiceRecord[];
+  settings: AppSettings;
+  tanggalCetakYmd: string;
+  orderItems: BundleOrderItem[];
+  attachments: UploadedPdfAttachment[];
+}
+
+function splitTextToLines(text: string, maxChars: number): string[] {
+  const words = (text || '').split(/\s+/);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if (!cur) cur = w;
+    else if (cur.length + 1 + w.length <= maxChars) cur += ' ' + w;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [''];
+}
+
+/**
+ * Menggambar halaman Tanda Terima & Kwitansi vector bersih menggunakan pdf-lib
+ * lalu menggabungkannya dengan file PDF lampiran (Invoice, Faktur Pajak, PO, BTB) sesuai urutan.
+ */
+export async function generateMergedPdfBundle(
+  params: GeneratePdfBundleParams
+): Promise<Uint8Array> {
+  const {
+    namaPelanggan,
+    noTandaTerima,
+    keteranganTT,
+    aturanKwitansi,
+    daftarNoKwitansi,
+    invoices,
+    settings,
+    tanggalCetakYmd,
+    orderItems,
+    attachments,
+  } = params;
+
+  const pdfDoc = await PDFDocument.create();
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontOblique = await pdfDoc.embedFont(StandardFonts.HelveticaBoldOblique);
+  const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
+
+  let embeddedLogo: Awaited<ReturnType<typeof pdfDoc.embedPng>> | null = null;
+  if (settings.logoBase64) {
+    try {
+      const base64Data = settings.logoBase64.includes(',')
+        ? settings.logoBase64.split(',')[1]
+        : settings.logoBase64;
+      const binaryStr = atob(base64Data);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+      if (settings.logoBase64.includes('image/jpeg') || settings.logoBase64.includes('image/jpg')) {
+        embeddedLogo = await pdfDoc.embedJpg(bytes);
+      } else {
+        embeddedLogo = await pdfDoc.embedPng(bytes);
+      }
+    } catch {
+      embeddedLogo = null;
+    }
+  }
+
+  const drawTandaTerimaPages = () => {
+    // Pecah per 12 baris di halaman A4 vector agar rapi
+    const chunkSize = 12;
+    const chunks: InvoiceRecord[][] = [];
+    for (let i = 0; i < invoices.length; i += chunkSize) {
+      chunks.push(invoices.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) chunks.push([]);
+
+    chunks.forEach((chunkInvoices, chunkIdx) => {
+      const page = pdfDoc.addPage([595.28, 841.89]); // A4 Portrait
+      const { width, height } = page.getSize();
+      const margin = 36;
+      const boxWidth = width - margin * 2;
+      const topY = height - margin;
+      const boxHeight = 440;
+      const bottomY = topY - boxHeight;
+
+      // Bingkai luar kotak tegas
+      page.drawRectangle({
+        x: margin,
+        y: bottomY,
+        width: boxWidth,
+        height: boxHeight,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: 1.5,
+      });
+
+      // Header Kiri (Logo / Emblem)
+      if (embeddedLogo) {
+        const dims = embeddedLogo.scale(1);
+        const targetH = 34;
+        const targetW = Math.min(110, (dims.width / dims.height) * targetH);
+        page.drawImage(embeddedLogo, {
+          x: margin + 14,
+          y: topY - 46,
+          width: targetW,
+          height: targetH,
+        });
+      } else {
+        page.drawRectangle({
+          x: margin + 14,
+          y: topY - 44,
+          width: 48,
+          height: 28,
+          borderColor: rgb(0.1, 0.1, 0.1),
+          borderWidth: 1.2,
+        });
+        page.drawText('DAGSAP', {
+          x: margin + 19,
+          y: topY - 33,
+          size: 9,
+          font: fontBold,
+          color: rgb(0, 0, 0),
+        });
+      }
+
+      // Header Kanan
+      const companyText = settings.namaPerusahaan;
+      const compWidth = fontBold.widthOfTextAtSize(companyText, 13);
+      page.drawText(companyText, {
+        x: width - margin - compWidth - 14,
+        y: topY - 26,
+        size: 13,
+        font: fontBold,
+        color: rgb(0, 0, 0),
+      });
+
+      const titleText =
+        chunks.length > 1 ? `Tanda Terima (Hal ${chunkIdx + 1}/${chunks.length})` : 'Tanda Terima';
+      const titleWidth = fontBold.widthOfTextAtSize(titleText, 11);
+      page.drawText(titleText, {
+        x: width - margin - titleWidth - 14,
+        y: topY - 42,
+        size: 11,
+        font: fontBold,
+        color: rgb(0, 0, 0),
+      });
+
+      const noTTText = `No: ${noTandaTerima}`;
+      const noTTWidth = fontMono.widthOfTextAtSize(noTTText, 8.5);
+      page.drawText(noTTText, {
+        x: width - margin - noTTWidth - 14,
+        y: topY - 54,
+        size: 8.5,
+        font: fontMono,
+        color: rgb(0.15, 0.15, 0.15),
+      });
+
+      // Garis bawah header
+      page.drawLine({
+        start: { x: margin, y: topY - 60 },
+        end: { x: width - margin, y: topY - 60 },
+        thickness: 1,
+        color: rgb(0, 0, 0),
+      });
+
+      // Blok Info
+      const infoStartY = topY - 78;
+      page.drawText('Telah Terima Dari', { x: margin + 14, y: infoStartY, size: 9.5, font: fontRegular });
+      page.drawText(`:  ${settings.telahTerimaDari}`, {
+        x: margin + 115,
+        y: infoStartY,
+        size: 9.5,
+        font: fontBold,
+      });
+
+      page.drawText('Untuk Finance', { x: margin + 14, y: infoStartY - 16, size: 9.5, font: fontRegular });
+      page.drawText(`:  ${namaPelanggan}`, {
+        x: margin + 115,
+        y: infoStartY - 16,
+        size: 9.5,
+        font: fontBold,
+      });
+
+      page.drawText('Keterangan', { x: margin + 14, y: infoStartY - 32, size: 9.5, font: fontRegular });
+      page.drawText(`:  ${keteranganTT || '-'}`, {
+        x: margin + 115,
+        y: infoStartY - 32,
+        size: 9.5,
+        font: fontRegular,
+      });
+
+      // Tabel Berbingkai Penuh
+      const tableTopY = infoStartY - 48;
+      const tableLeft = margin + 14;
+      const tableWidth = boxWidth - 28;
+      const colNoW = 36;
+      const colTglW = 95;
+      const colFakW = 210;
+      const rowH = 18;
+
+      // Header Tabel
+      page.drawRectangle({
+        x: tableLeft,
+        y: tableTopY - rowH,
+        width: tableWidth,
+        height: rowH,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: 1,
+      });
+
+      page.drawText('No.', { x: tableLeft + 8, y: tableTopY - 13, size: 9, font: fontBold });
+      page.drawText('Tgl', { x: tableLeft + colNoW + 8, y: tableTopY - 13, size: 9, font: fontBold });
+      page.drawText('No Faktur', {
+        x: tableLeft + colNoW + colTglW + 8,
+        y: tableTopY - 13,
+        size: 9,
+        font: fontBold,
+      });
+      page.drawText('Nilai Faktur', {
+        x: tableLeft + colNoW + colTglW + colFakW + 8,
+        y: tableTopY - 13,
+        size: 9,
+        font: fontBold,
+      });
+
+      const minRows = Math.max(5, chunkInvoices.length);
+      let currentY = tableTopY - rowH;
+
+      for (let r = 0; r < minRows; r++) {
+        currentY -= rowH;
+        const inv = chunkInvoices[r];
+        const globalNo = chunkIdx * chunkSize + r + 1;
+
+        page.drawRectangle({
+          x: tableLeft,
+          y: currentY,
+          width: tableWidth,
+          height: rowH,
+          borderColor: rgb(0, 0, 0),
+          borderWidth: 0.8,
+        });
+
+        page.drawText(`${globalNo}.`, { x: tableLeft + 8, y: currentY + 5, size: 9, font: fontMono });
+
+        if (inv) {
+          page.drawText(formatTanggalIndo(inv.tglFaktur), {
+            x: tableLeft + colNoW + 8,
+            y: currentY + 5,
+            size: 9,
+            font: fontMono,
+          });
+          page.drawText(inv.noFaktur, {
+            x: tableLeft + colNoW + colTglW + 8,
+            y: currentY + 5,
+            size: 9,
+            font: fontMono,
+          });
+          const valStr = formatRupiah(inv.nominal);
+          const valW = fontMono.widthOfTextAtSize(valStr, 9);
+          page.drawText(valStr, {
+            x: tableLeft + tableWidth - valW - 8,
+            y: currentY + 5,
+            size: 9,
+            font: fontMono,
+          });
+        }
+      }
+
+      // Garis Vertikal Kolom Tabel
+      const tableBottomY = currentY;
+      [colNoW, colNoW + colTglW, colNoW + colTglW + colFakW].forEach((offsetX) => {
+        page.drawLine({
+          start: { x: tableLeft + offsetX, y: tableTopY },
+          end: { x: tableLeft + offsetX, y: tableBottomY },
+          thickness: 0.8,
+          color: rgb(0, 0, 0),
+        });
+      });
+
+      // Baris Total
+      currentY -= rowH + 2;
+      const totalNominal = invoices.reduce((s, i) => s + i.nominal, 0);
+      page.drawRectangle({
+        x: tableLeft,
+        y: currentY,
+        width: tableWidth,
+        height: rowH + 2,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: 1,
+      });
+
+      page.drawText('TOTAL :', {
+        x: tableLeft + colNoW + colTglW + colFakW - 55,
+        y: currentY + 6,
+        size: 9.5,
+        font: fontBold,
+      });
+
+      const totalStr = formatRupiah(totalNominal);
+      const totalW = fontBold.widthOfTextAtSize(totalStr, 10);
+      page.drawText(totalStr, {
+        x: tableLeft + tableWidth - totalW - 8,
+        y: currentY + 6,
+        size: 10,
+        font: fontBold,
+      });
+
+      // Tanda Tangan
+      const signY = currentY - 26;
+      page.drawText('Menyerahkan', {
+        x: tableLeft + 36,
+        y: signY,
+        size: 9.5,
+        font: fontBold,
+      });
+      page.drawText('Penerima', {
+        x: tableLeft + tableWidth - 110,
+        y: signY,
+        size: 9.5,
+        font: fontBold,
+      });
+
+      page.drawText('(.....................................)', {
+        x: tableLeft + 14,
+        y: signY - 52,
+        size: 9,
+        font: fontRegular,
+      });
+      page.drawText('(.....................................)', {
+        x: tableLeft + tableWidth - 145,
+        y: signY - 52,
+        size: 9,
+        font: fontRegular,
+      });
+
+      // Footer Note
+      page.drawText(`Note : Tanda terima harap di / E-mail : ${settings.emailFooterTT}`, {
+        x: margin + 14,
+        y: bottomY + 12,
+        size: 9,
+        font: fontOblique,
+      });
+    });
+  };
+
+  const drawSingleKwitansiBox = (
+    page: ReturnType<typeof pdfDoc.addPage>,
+    topY: number,
+    kwInvoices: InvoiceRecord[],
+    noKw: string
+  ) => {
+    const { width } = page.getSize();
+    const margin = 36;
+    const boxWidth = width - margin * 2;
+    const boxHeight = 310;
+    const bottomY = topY - boxHeight;
+
+    const total = kwInvoices.reduce((acc, i) => acc + i.nominal, 0);
+    const teksTerbilang = `# ${terbilang(total)} #`;
+    const daftarNoFaktur = kwInvoices.map((i) => i.noFaktur).join(', ');
+    const wajibMaterai = total > 5_000_000;
+
+    page.drawRectangle({
+      x: margin,
+      y: bottomY,
+      width: boxWidth,
+      height: boxHeight,
+      borderColor: rgb(0, 0, 0),
+      borderWidth: 1.5,
+    });
+
+    page.drawText(settings.namaPerusahaan, {
+      x: margin + 14,
+      y: topY - 24,
+      size: 12,
+      font: fontBold,
+    });
+
+    page.drawText('K W I T A N S I', {
+      x: margin + 14,
+      y: topY - 40,
+      size: 11,
+      font: fontBold,
+    });
+
+    const noText = `No. : ${noKw}`;
+    const noW = fontMono.widthOfTextAtSize(noText, 10);
+    page.drawText(noText, {
+      x: width - margin - noW - 14,
+      y: topY - 28,
+      size: 10,
+      font: fontMono,
+    });
+
+    page.drawLine({
+      start: { x: margin, y: topY - 50 },
+      end: { x: width - margin, y: topY - 50 },
+      thickness: 1,
+      color: rgb(0, 0, 0),
+    });
+
+    let curY = topY - 74;
+    page.drawText('Sudah Terima Dari', { x: margin + 14, y: curY, size: 9.5, font: fontRegular });
+    page.drawText(`:  ${namaPelanggan}`, { x: margin + 120, y: curY, size: 10, font: fontBold });
+
+    curY -= 24;
+    page.drawText('Banyaknya Uang', { x: margin + 14, y: curY, size: 9.5, font: fontRegular });
+    const terbLines = splitTextToLines(teksTerbilang, 62);
+    terbLines.forEach((line, idx) => {
+      page.drawText(idx === 0 ? `:  ${line}` : `   ${line}`, {
+        x: margin + 120,
+        y: curY - idx * 14,
+        size: 9.5,
+        font: fontOblique,
+      });
+    });
+
+    curY -= Math.max(28, terbLines.length * 14 + 12);
+    page.drawText('Untuk Pembayaran', { x: margin + 14, y: curY, size: 9.5, font: fontRegular });
+    const bayarText = `Pembayaran Invoice / Faktur No. : ${daftarNoFaktur}`;
+    const bayarLines = splitTextToLines(bayarText, 64);
+    bayarLines.forEach((line, idx) => {
+      page.drawText(idx === 0 ? `:  ${line}` : `   ${line}`, {
+        x: margin + 120,
+        y: curY - idx * 14,
+        size: 9.5,
+        font: fontRegular,
+      });
+    });
+
+    // Kotak Jumlah di kiri bawah
+    const jumlahBoxY = bottomY + 38;
+    page.drawRectangle({
+      x: margin + 14,
+      y: jumlahBoxY,
+      width: 220,
+      height: 32,
+      borderColor: rgb(0, 0, 0),
+      borderWidth: 1.2,
+    });
+    page.drawText(`Jumlah :  ${formatRupiah(total)}`, {
+      x: margin + 24,
+      y: jumlahBoxY + 11,
+      size: 11,
+      font: fontBold,
+    });
+
+    // Area Tanda Tangan & Materai di kanan bawah
+    const rightColX = width - margin - 175;
+    page.drawText(`${settings.kotaKwitansi}, ${formatTanggalIndo(tanggalCetakYmd)}`, {
+      x: rightColX,
+      y: bottomY + 108,
+      size: 9.5,
+      font: fontRegular,
+    });
+
+    if (wajibMaterai) {
+      page.drawRectangle({
+        x: rightColX + 10,
+        y: bottomY + 52,
+        width: 95,
+        height: 40,
+        borderColor: rgb(0.3, 0.3, 0.3),
+        borderWidth: 0.8,
+      });
+      page.drawText('Materai', {
+        x: rightColX + 38,
+        y: bottomY + 74,
+        size: 8,
+        font: fontBold,
+      });
+      page.drawText('Rp 10.000', {
+        x: rightColX + 34,
+        y: bottomY + 62,
+        size: 8,
+        font: fontMono,
+      });
+    }
+
+    page.drawText(`( ${settings.penandatanganKwitansi} )`, {
+      x: rightColX + 8,
+      y: bottomY + 24,
+      size: 9.5,
+      font: fontBold,
+    });
+  };
+
+  const drawKwitansiPages = () => {
+    if (aturanKwitansi === 'Tidak Wajib' || invoices.length === 0) return;
+
+    if (aturanKwitansi === 'Gabung') {
+      const page = pdfDoc.addPage([595.28, 841.89]);
+      const { height } = page.getSize();
+      drawSingleKwitansiBox(page, height - 36, invoices, daftarNoKwitansi[0] || 'KW/DEE/DRAFT');
+    } else {
+      // Mode Pisah 1-on-1 (2 kwitansi per halaman A4)
+      for (let i = 0; i < invoices.length; i += 2) {
+        const page = pdfDoc.addPage([595.28, 841.89]);
+        const { height } = page.getSize();
+        drawSingleKwitansiBox(
+          page,
+          height - 36,
+          [invoices[i]],
+          daftarNoKwitansi[i] || `KW/DEE/DRAFT-${i + 1}`
+        );
+        if (invoices[i + 1]) {
+          drawSingleKwitansiBox(
+            page,
+            height - 420,
+            [invoices[i + 1]],
+            daftarNoKwitansi[i + 1] || `KW/DEE/DRAFT-${i + 2}`
+          );
+        }
+      }
+    }
+  };
+
+  for (const item of orderItems) {
+    if (!item.enabled) continue;
+
+    if (item.type === 'TANDA_TERIMA') {
+      drawTandaTerimaPages();
+    } else if (item.type === 'KWITANSI') {
+      drawKwitansiPages();
+    } else if (item.type === 'ATTACHMENT' && item.attachmentId) {
+      const found = attachments.find((a) => a.id === item.attachmentId);
+      if (found) {
+        try {
+          const extPdf = await PDFDocument.load(found.bytes);
+          const copiedPages = await pdfDoc.copyPages(extPdf, extPdf.getPageIndices());
+          copiedPages.forEach((p) => pdfDoc.addPage(p));
+        } catch (err) {
+          console.error('Gagal menggabungkan PDF lampiran:', found.name, err);
+        }
+      }
+    }
+  }
+
+  return await pdfDoc.save();
+}

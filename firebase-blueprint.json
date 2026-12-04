@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "InvoiceRecord": {
+      "title": "InvoiceRecord",
+      "description": "Data faktur penjualan Sentul dan GW PT. Dagsap Endura Eatore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noFaktur": { "type": "string", "maxLength": 64 },
+        "tglFaktur": { "type": "string", "maxLength": 20 },
+        "namaPelanggan": { "type": "string", "maxLength": 200 },
+        "customerId": { "type": "string", "maxLength": 64 },
+        "nominal": { "type": "number" },
+        "asalLokasi": { "type": "string", "enum": ["Sentul", "GW"] },
+        "rute": { "type": "string", "maxLength": 100 },
+        "verifikasiPajak": { "type": "boolean" },
+        "kolektor": { "type": "string", "maxLength": 100 },
+        "tipeKegiatan": {
+          "type": "string",
+          "enum": ["Tukar Faktur", "Tukar Faktur Online", "Mengurus Faktur pending", "Antar Faktur Lunas"]
+        },
+        "tanggalDibawa": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Baru Masuk",
+            "Siap Jalan",
+            "Dibawa Kolektor",
+            "Proses Online",
+            "Tunggu TT Balik",
+            "Pending",
+            "Berhasil TF",
+            "Selesai / Arsip"
+          ]
+        },
+        "noKwitansi": { "type": "string", "maxLength": 64 },
+        "noTandaTerima": { "type": "string", "maxLength": 64 },
+        "tanggalBerhasilTF": { "type": "string", "maxLength": 20 },
+        "tanggalJatuhTempo": { "type": "string", "maxLength": 20 },
+        "alasanPending": { "type": "string", "maxLength": 300 },
+        "tanggalMulaiPending": { "type": "string", "maxLength": 20 },
+        "nomorBoxArsip": { "type": "string", "maxLength": 64 },
+        "catatan": { "type": "string", "maxLength": 500 },
+        "ownerUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "noFaktur", "tglFaktur", "namaPelanggan", "nominal", "asalLokasi", "verifikasiPajak", "kolektor", "tipeKegiatan", "status", "ownerUid"]
+    },
+    "MasterChunk": {
+      "title": "MasterChunk",
+      "description": "Dokumen chunk berisi maksimal 250 Master Pelanggan untuk menghemat kuota baca Firestore Spark Plan",
+      "type": "object",
+      "properties": {
+        "chunkIndex": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "customersJson": { "type": "string", "maxLength": 900000 }
+      },
+      "required": ["chunkIndex", "updatedAt", "ownerUid", "customersJson"]
+    },
+    "AppStateMeta": {
+      "title": "AppStateMeta",
+      "description": "Metadata sinkronisasi versi Master Pelanggan dan pengaturan aplikasi",
+      "type": "object",
+      "properties": {
+        "masterVersion": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "settingsJson": { "type": "string", "maxLength": 500000 }
+      },
+      "required": ["masterVersion", "totalChunks", "ownerUid"]
+    }
+  },
+  "firestore": {
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "InvoiceRecord" },
+      "description": "Koleksi faktur dengan Document ID sama dengan noFaktur bersih (anti-duplikat atomik)"
+    },
+    "/master_chunks/{chunkId}": {
+      "schema": { "$ref": "MasterChunk" },
+      "description": "Koleksi chunk Master Pelanggan (maks 250 pelanggan per dokumen)"
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "AppStateMeta" },
+      "description": "Dokumen meta/app_state untuk menyimpan masterVersion dan pengaturan"
+    }
+  }
+}

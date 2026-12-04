@@ -1,0 +1,6 @@
+{
+  "name": "AR Ops & Collector Hub — PT. Dagsap Endura Eatore",
+  "description": "Sistem Operasional Accounts Receivable, Kontrol 7 Kolektor, Tukar Faktur Online, PDF Bundler & Generator Cetak Dot Matrix Epson LX-300+II PT. Dagsap Endura Eatore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
