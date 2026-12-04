@@ -7,9 +7,32 @@ const LS_SECRET_KEY = 'dee_ar_sheets_secret_key';
 export const DEFAULT_USER_WEBAPP_URL =
   'https://script.google.com/macros/s/AKfycbxAow2k7kz1xj-JCgKebQ-NFujzAX9xuE6UtsRHIvPZAV1UBg56MliKTW_z560siGMsWQ/exec';
 
+export const DEFAULT_USER_DEV_URL =
+  'https://script.google.com/macros/s/AKfycbxOj5-UZgh7K1LEkkb5ZUl88W2ksJvFuE6MhPDTDdMz/dev';
+
+export const DEFAULT_SECRET_KEY_HINT = 'aslam1478';
+
 export interface SheetsConnectionConfig {
   webAppUrl: string;
   secretKey: string;
+}
+
+export type DiagnosisErrorType =
+  | 'NONE'
+  | 'DEV_URL_USED'
+  | 'GOOGLE_LOGIN_REDIRECT'
+  | 'SECRET_KEY_MISMATCH'
+  | 'STANDALONE_NULL_SHEET'
+  | 'HTML_ERROR_RESPONSE'
+  | 'NETWORK_ERROR';
+
+export interface SheetsDiagnosisResult {
+  ok: boolean;
+  errorType: DiagnosisErrorType;
+  httpStatus?: number;
+  message: string;
+  technicalDetail?: string;
+  sheets?: string[];
 }
 
 export interface SheetWriteBackUpdate {
@@ -31,10 +54,16 @@ export interface SheetWriteBackUpdate {
 
 export function getSheetsConfig(): SheetsConnectionConfig {
   const storedUrl = localStorage.getItem(LS_WEBAPP_URL_KEY);
+  const storedKey = localStorage.getItem(LS_SECRET_KEY);
   return {
     webAppUrl:
-      storedUrl !== null ? storedUrl.trim() : DEFAULT_USER_WEBAPP_URL,
-    secretKey: (localStorage.getItem(LS_SECRET_KEY) || '').trim(),
+      storedUrl !== null && storedUrl.trim() !== ''
+        ? storedUrl.trim()
+        : DEFAULT_USER_WEBAPP_URL,
+    secretKey:
+      storedKey !== null && storedKey.trim() !== ''
+        ? storedKey.trim()
+        : DEFAULT_SECRET_KEY_HINT,
   };
 }
 
@@ -49,11 +78,14 @@ export function isSheetsConfigured(): boolean {
 }
 
 export function sanitizeInvoiceId(noFaktur: string): string {
-  return (noFaktur || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `INV-${Date.now()}`;
+  return (
+    (noFaktur || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) ||
+    `INV-${Date.now()}`
+  );
 }
 
 /**
- * Fallback clipboard universal yang bekerja di dalam iframe (navigator.clipboard + execCommand('copy'))
+ * Fallback clipboard universal yang bekerja di dalam iframe
  */
 export async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -83,8 +115,7 @@ export async function copyTextSafe(text: string): Promise<boolean> {
 }
 
 /**
- * Parser Angka Universal dari Google Sheets / Excel:
- * Mendukung "Rp9.636.454", "Rp 618,368.03", "857.100", "1,375,400", maupun number murni
+ * Parser Angka Universal dari Google Sheets / Excel
  */
 export function parseSheetNumber(raw: unknown): number {
   if (typeof raw === 'number') return isNaN(raw) ? 0 : Math.round(raw);
@@ -400,105 +431,254 @@ export function normalizeSheetRowToCustomer(
   };
 }
 
-async function parseAppsScriptResponse(res: Response) {
-  const text = await res.text();
-  if (
-    text.includes('accounts.google.com') ||
-    text.includes('ServiceLogin') ||
-    text.trim().startsWith('<!doctype html>') ||
-    text.trim().startsWith('<html')
-  ) {
-    throw new Error(
-      'Akses Web App meminta Login Google. Pastikan saat Deploy di Apps Script bagian "Who has access" dipilih "Anyone" (Siapa saja).'
-    );
-  }
+/**
+ * Helper terpusat untuk memanggil Google Apps Script melalui:
+ * 1. Backend Proxy `/api/sheets-proxy` (Bebas CORS & bisa mendeteksi redirect 302 Login Google)
+ * 2. Fallback Direct Browser Fetch (jika di-deploy statis)
+ */
+async function callAppsScriptBridge(params: {
+  webAppUrl: string;
+  method: 'GET' | 'POST';
+  queryParams?: Record<string, string>;
+  payload?: unknown;
+}): Promise<{
+  ok: boolean;
+  errorType: DiagnosisErrorType;
+  httpStatus?: number;
+  error?: string;
+  data?: Record<string, unknown>;
+}> {
+  const { webAppUrl, method, queryParams = {}, payload } = params;
+  const cleanUrl = webAppUrl.trim();
+
+  // Deteksi dini jika user memasukkan link /dev (Test Deployment)
+  const isDevUrl = cleanUrl.endsWith('/dev') || cleanUrl.includes('/dev?');
+
+  // 1. Coba lewat Backend Proxy (/api/sheets-proxy)
   try {
-    return JSON.parse(text);
+    const proxyRes = await fetch('/api/sheets-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        webAppUrl: cleanUrl,
+        method,
+        queryParams,
+        payload,
+      }),
+    });
+
+    if (proxyRes.ok) {
+      const proxyJson = await proxyRes.json();
+      if (proxyJson.errorType === 'GOOGLE_LOGIN_REDIRECT') {
+        return {
+          ok: false,
+          errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
+          httpStatus: proxyJson.httpStatus || 302,
+          error: isDevUrl
+            ? 'Anda menggunakan URL "/dev" (Test Deployment). URL "/dev" selalu dikunci Google ke sesi login internal dan menolak koneksi aplikasi luar. Gunakan URL "/exec" dan pastikan akses disetel ke "Siapa saja".'
+            : proxyJson.error,
+        };
+      }
+
+      if (!proxyJson.ok) {
+        const errStr = String(proxyJson.error || 'Terjadi kesalahan pada Apps Script');
+        let errType: DiagnosisErrorType = 'HTML_ERROR_RESPONSE';
+        if (
+          /key|unauthorized|secret|token|forbidden|akses ditolak/i.test(errStr)
+        ) {
+          errType = 'SECRET_KEY_MISMATCH';
+        } else if (/null|getActiveSpreadsheet|openById/i.test(errStr)) {
+          errType = 'STANDALONE_NULL_SHEET';
+        }
+        return {
+          ok: false,
+          errorType: errType,
+          error: errStr,
+          data: proxyJson.data,
+        };
+      }
+
+      return {
+        ok: true,
+        errorType: 'NONE',
+        data: proxyJson.data,
+      };
+    }
   } catch {
-    throw new Error(`Respons bukan JSON valid: ${text.slice(0, 120)}`);
+    // Jika /api/sheets-proxy tidak tersedia, lanjut ke direct browser fetch
+  }
+
+  // 2. Fallback: Direct Browser Fetch
+  try {
+    const urlObj = new URL(cleanUrl);
+    Object.entries(queryParams).forEach(([k, v]) => {
+      urlObj.searchParams.set(k, v);
+    });
+
+    const directRes = await fetch(urlObj.toString(), {
+      method,
+      headers:
+        method === 'POST'
+          ? { 'Content-Type': 'text/plain;charset=utf-8' }
+          : undefined,
+      body:
+        method === 'POST' && payload !== undefined
+          ? JSON.stringify(payload)
+          : undefined,
+      redirect: 'follow',
+    });
+
+    const text = await directRes.text();
+    if (
+      text.includes('accounts.google.com') ||
+      text.includes('ServiceLogin') ||
+      text.trim().startsWith('<!doctype html>') ||
+      text.trim().startsWith('<html')
+    ) {
+      return {
+        ok: false,
+        errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
+        error: isDevUrl
+          ? 'URL berakhiran "/dev" tidak bisa diakses dari luar. Gunakan URL "/exec" dengan akses "Siapa saja".'
+          : 'Akses Web App ditolak oleh Halaman Login Google (302). Pastikan di Apps Script bagian "Siapa yang memiliki akses" dipilih "Siapa saja" (pilihan paling bawah).',
+      };
+    }
+
+    const parsed = JSON.parse(text);
+    if (parsed.ok === false || parsed.error) {
+      const errMsg = String(parsed.error || parsed.message || 'Error dari script');
+      return {
+        ok: false,
+        errorType: /key|unauthorized|secret/i.test(errMsg)
+          ? 'SECRET_KEY_MISMATCH'
+          : 'HTML_ERROR_RESPONSE',
+        error: errMsg,
+        data: parsed,
+      };
+    }
+
+    return {
+      ok: true,
+      errorType: 'NONE',
+      data: parsed,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
+      error:
+        err instanceof Error
+          ? `Koneksi diblokir CORS / Redirect Login Google (${err.message}).`
+          : String(err),
+    };
   }
 }
 
 export async function pingSheetsBridge(
   customConfig?: SheetsConnectionConfig
-): Promise<{ ok: boolean; message: string; sheets?: string[] }> {
+): Promise<SheetsDiagnosisResult> {
   const { webAppUrl, secretKey } = customConfig || getSheetsConfig();
   if (!webAppUrl || !webAppUrl.startsWith('https://')) {
     return {
       ok: false,
-      message: 'Web App URL belum valid (harus diawali https://script.google.com/.../exec)',
+      errorType: 'NETWORK_ERROR',
+      message:
+        'Web App URL belum valid (harus diawali https://script.google.com/macros/s/.../exec)',
     };
   }
 
-  try {
-    const sep = webAppUrl.includes('?') ? '&' : '?';
-    const url = `${webAppUrl}${sep}action=listSheets&key=${encodeURIComponent(secretKey)}`;
-    const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-    if (!res.ok) {
-      return { ok: false, message: `HTTP Error ${res.status}: ${res.statusText}` };
-    }
-    const json = await parseAppsScriptResponse(res);
-    if (json && json.error) {
-      return { ok: false, message: `Apps Script Error: ${json.error}` };
-    }
-    const sheets: string[] = Array.isArray(json.sheets)
-      ? json.sheets
-      : Array.isArray(json.data)
-      ? json.data
-      : Array.isArray(json)
-      ? json
-      : [];
-    return {
-      ok: true,
-      message: `Terhubung ke Google Sheets! Ditemukan ${sheets.length || 'beberapa'} tab bulan.`,
-      sheets,
-    };
-  } catch (err) {
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'GET',
+    queryParams: {
+      action: 'listSheets',
+      key: secretKey,
+    },
+  });
+
+  if (!res.ok) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : String(err),
+      errorType: res.errorType,
+      httpStatus: res.httpStatus,
+      message: res.error || 'Gagal terhubung ke Google Apps Script.',
     };
   }
+
+  const json = res.data || {};
+  const sheets: string[] = Array.isArray(json.sheets)
+    ? json.sheets.map(String)
+    : Array.isArray(json.data)
+    ? json.data.map(String)
+    : Array.isArray(json)
+    ? (json as unknown[]).map(String)
+    : [];
+
+  return {
+    ok: true,
+    errorType: 'NONE',
+    message: `Terhubung ke Google Sheets! Ditemukan ${
+      sheets.length || 'beberapa'
+    } tab bulan (${sheets.slice(0, 4).join(', ')}).`,
+    sheets,
+  };
 }
 
 export async function fetchSheetTabList(): Promise<string[]> {
   const { webAppUrl, secretKey } = getSheetsConfig();
   if (!webAppUrl) return [];
-  const sep = webAppUrl.includes('?') ? '&' : '?';
-  const url = `${webAppUrl}${sep}action=listSheets&key=${encodeURIComponent(secretKey)}`;
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} saat mengambil daftar tab Sheets.`);
-  const json = await parseAppsScriptResponse(res);
-  if (json.error) throw new Error(String(json.error));
+
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'GET',
+    queryParams: {
+      action: 'listSheets',
+      key: secretKey,
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(res.error || 'Gagal mengambil daftar tab Sheets.');
+  }
+
+  const json = res.data || {};
   const list = Array.isArray(json.sheets)
     ? json.sheets
     : Array.isArray(json.data)
     ? json.data
     : Array.isArray(json)
-    ? json
+    ? (json as unknown[])
     : [];
   return list.map(String);
 }
 
-export async function fetchSheetInvoices(sheetName: string): Promise<InvoiceRecord[]> {
+export async function fetchSheetInvoices(
+  sheetName: string
+): Promise<InvoiceRecord[]> {
   const { webAppUrl, secretKey } = getSheetsConfig();
   if (!webAppUrl) return [];
-  const sep = webAppUrl.includes('?') ? '&' : '?';
-  const url = `${webAppUrl}${sep}action=getData&sheet=${encodeURIComponent(
-    sheetName
-  )}&key=${encodeURIComponent(secretKey)}`;
 
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} saat membaca tab ${sheetName}.`);
-  const json = await parseAppsScriptResponse(res);
-  if (json.error) throw new Error(String(json.error));
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'GET',
+    queryParams: {
+      action: 'getData',
+      sheet: sheetName,
+      key: secretKey,
+    },
+  });
 
+  if (!res.ok) {
+    throw new Error(res.error || `Gagal membaca tab ${sheetName}.`);
+  }
+
+  const json = res.data || {};
   const rawRows: Record<string, unknown>[] = Array.isArray(json.rows)
-    ? json.rows
+    ? (json.rows as Record<string, unknown>[])
     : Array.isArray(json.data)
-    ? json.data
+    ? (json.data as Record<string, unknown>[])
     : Array.isArray(json)
-    ? json
+    ? (json as Record<string, unknown>[])
     : [];
 
   const records: InvoiceRecord[] = [];
@@ -512,22 +692,29 @@ export async function fetchSheetInvoices(sheetName: string): Promise<InvoiceReco
 export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
   const { webAppUrl, secretKey } = getSheetsConfig();
   if (!webAppUrl) return [];
-  const sep = webAppUrl.includes('?') ? '&' : '?';
-  const url = `${webAppUrl}${sep}action=getMaster&key=${encodeURIComponent(secretKey)}`;
 
-  const res = await fetch(url, { method: 'GET', redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} saat membaca Master Pelanggan.`);
-  const json = await parseAppsScriptResponse(res);
-  if (json.error) throw new Error(String(json.error));
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'GET',
+    queryParams: {
+      action: 'getMaster',
+      key: secretKey,
+    },
+  });
 
+  if (!res.ok) {
+    throw new Error(res.error || 'Gagal membaca Master Pelanggan.');
+  }
+
+  const json = res.data || {};
   const rawRows: Record<string, unknown>[] = Array.isArray(json.master)
-    ? json.master
+    ? (json.master as Record<string, unknown>[])
     : Array.isArray(json.rows)
-    ? json.rows
+    ? (json.rows as Record<string, unknown>[])
     : Array.isArray(json.data)
-    ? json.data
+    ? (json.data as Record<string, unknown>[])
     : Array.isArray(json)
-    ? json
+    ? (json as Record<string, unknown>[])
     : [];
 
   const list: CustomerMaster[] = [];
@@ -539,7 +726,7 @@ export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
 }
 
 /**
- * POST action=writeBack (ANTI-CORS PREFLIGHT: Content-Type: text/plain;charset=utf-8)
+ * POST action=writeBack
  */
 export async function writeBackToSheets(
   sheetName: string,
@@ -550,44 +737,32 @@ export async function writeBackToSheets(
     return { ok: false, message: 'Mode Demo Lokal (Disimpan di browser)' };
   }
 
-  try {
-    const res = await fetch(webAppUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      redirect: 'follow',
-      body: JSON.stringify({
-        key: secretKey,
-        action: 'writeBack',
-        sheetName,
-        updates,
-      }),
-    });
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'POST',
+    payload: {
+      key: secretKey,
+      action: 'writeBack',
+      sheetName,
+      updates,
+    },
+  });
 
-    if (!res.ok) {
-      return { ok: false, message: `WriteBack gagal (HTTP ${res.status})` };
-    }
-    const json = await parseAppsScriptResponse(res).catch(() => ({ ok: true }));
-    if (json && json.error) {
-      return { ok: false, message: `WriteBack Error: ${json.error}` };
-    }
-    return {
-      ok: true,
-      message: `Berhasil menulis balik ${updates.length} baris ke tab "${sheetName}" di Google Sheets.`,
-    };
-  } catch (err) {
+  if (!res.ok) {
     return {
       ok: false,
-      message: `Gagal writeBack ke Google Sheets: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      message: res.error || 'Gagal melakukan writeBack ke Google Sheets.',
     };
   }
+
+  return {
+    ok: true,
+    message: `Berhasil menulis balik ${updates.length} baris ke tab "${sheetName}" di Google Sheets.`,
+  };
 }
 
 /**
- * POST action=appendRows (ANTI-CORS PREFLIGHT: Content-Type: text/plain;charset=utf-8)
+ * POST action=appendRows
  */
 export async function appendRowsToSheets(
   sheetName: string,
@@ -598,53 +773,78 @@ export async function appendRowsToSheets(
     return { ok: false, message: 'Mode Demo Lokal (Disimpan di browser)' };
   }
 
-  try {
-    const rows = newInvoices.map((inv) => ({
-      tglFaktur: inv.tglFaktur,
-      noFaktur: inv.noFaktur,
-      namaPelanggan: inv.namaPelanggan,
-      nominal: inv.nominal,
-      asalLokasi: inv.asalLokasi,
-      kolektor: inv.kolektor,
-      tipeKegiatan: inv.tipeKegiatan,
-      tanggalDibawa: inv.tanggalDibawa || '',
-      noKwitansi: inv.noKwitansi || '',
-      noTandaTerima: inv.noTandaTerima || '',
-      status: inv.status,
-      catatan: inv.alasanPending || inv.catatan || '',
-    }));
+  const rows = newInvoices.map((inv) => ({
+    tglFaktur: inv.tglFaktur,
+    noFaktur: inv.noFaktur,
+    namaPelanggan: inv.namaPelanggan,
+    nominal: inv.nominal,
+    asalLokasi: inv.asalLokasi,
+    kolektor: inv.kolektor,
+    tipeKegiatan: inv.tipeKegiatan,
+    tanggalDibawa: inv.tanggalDibawa || '',
+    noKwitansi: inv.noKwitansi || '',
+    noTandaTerima: inv.noTandaTerima || '',
+    status: inv.status,
+    catatan: inv.alasanPending || inv.catatan || '',
+  }));
 
-    const res = await fetch(webAppUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      redirect: 'follow',
-      body: JSON.stringify({
-        key: secretKey,
-        action: 'appendRows',
-        sheetName,
-        rows,
-      }),
-    });
+  const res = await callAppsScriptBridge({
+    webAppUrl,
+    method: 'POST',
+    payload: {
+      key: secretKey,
+      action: 'appendRows',
+      sheetName,
+      rows,
+    },
+  });
 
-    if (!res.ok) {
-      return { ok: false, message: `AppendRows gagal (HTTP ${res.status})` };
-    }
-    const json = await parseAppsScriptResponse(res).catch(() => ({ ok: true }));
-    if (json && json.error) {
-      return { ok: false, message: `AppendRows Error: ${json.error}` };
-    }
-    return {
-      ok: true,
-      message: `Berhasil menambahkan ${rows.length} faktur baru ke tab "${sheetName}" di Google Sheets.`,
-    };
-  } catch (err) {
+  if (!res.ok) {
     return {
       ok: false,
-      message: `Gagal appendRows ke Google Sheets: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      message: res.error || 'Gagal melakukan appendRows ke Google Sheets.',
     };
   }
+
+  return {
+    ok: true,
+    message: `Berhasil menambahkan ${rows.length} faktur baru ke tab "${sheetName}" di Google Sheets.`,
+  };
+}
+
+/**
+ * Parser untuk "Jembatan Tab Browser":
+ * Jika user membuka URL getData/listSheets di tab baru Chrome (karena masih memakai /dev atau belum set Anyone)
+ * lalu menempelkan JSON hasilnya ke kotak impor instan.
+ */
+export function parseManualJsonFromBrowserTab(
+  rawJsonText: string,
+  targetSheetName: string
+): {
+  sheets?: string[];
+  invoices?: InvoiceRecord[];
+  customers?: CustomerMaster[];
+} {
+  const parsed = JSON.parse(rawJsonText.trim());
+  if (Array.isArray(parsed.sheets)) {
+    return { sheets: parsed.sheets.map(String) };
+  }
+  const rows: Record<string, unknown>[] = Array.isArray(parsed.rows)
+    ? parsed.rows
+    : Array.isArray(parsed.data)
+    ? parsed.data
+    : Array.isArray(parsed)
+    ? parsed
+    : [];
+
+  if (rows.length > 0) {
+    const invoices: InvoiceRecord[] = [];
+    rows.forEach((r, idx) => {
+      const inv = normalizeSheetRowToInvoice(r, idx, targetSheetName);
+      if (inv) invoices.push(inv);
+    });
+    return { invoices };
+  }
+
+  return {};
 }

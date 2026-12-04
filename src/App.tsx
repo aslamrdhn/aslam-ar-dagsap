@@ -530,6 +530,7 @@ export function App() {
             settings={settings}
             onUpdateSettings={setSettings}
             invoices={invoices}
+            activeSheetTab={activeSheetTab}
             isConnectedToSheets={!isDemoMode}
             onSwitchToDemoMode={() => {
               setIsDemoMode(true);
@@ -540,6 +541,17 @@ export function App() {
               setCustomers(data.customers);
               setSettings(data.settings);
               showToast('Data backup JSON berhasil dipulihkan!', 'success');
+            }}
+            onManualImportFromTab={(payload) => {
+              if (payload.sheets && payload.sheets.length > 0) {
+                setSheetTabs(payload.sheets);
+                setActiveSheetTab(payload.sheets[0]);
+              }
+              if (payload.invoices && payload.invoices.length > 0) {
+                setInvoices(payload.invoices);
+                setIsDemoMode(false);
+                setActiveTab('faktur');
+              }
             }}
             onResetDemo={handleResetDemo}
             onSheetsConnected={async (tabs) => {
