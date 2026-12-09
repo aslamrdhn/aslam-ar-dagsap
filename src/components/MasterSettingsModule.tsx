@@ -1243,19 +1243,19 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
         </div>
       )}
 
-      {/* MODAL PANDUAN DEPLOY CLOUDFLARE PAGES */}
+      {/* MODAL PANDUAN DEPLOY CLOUDFLARE WORKERS */}
       {showCloudflareModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[88vh]">
             <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold">
-                  Panduan Deploy ke Cloudflare Pages (dash.cloudflare.com)
+                  Panduan Deploy ke Cloudflare Workers (aslam-ar-dagsap)
                 </h3>
                 <p className="text-[11px] text-slate-300">
-                  Proyek ini sudah dilengkapi Cloudflare Pages Function (
-                  <code>functions/api/[[route]].ts</code>) &amp;{' '}
-                  <code>wrangler.toml</code>.
+                  Proyek ini sudah dikonfigurasi untuk{' '}
+                  <strong>Cloudflare Workers with Static Assets</strong> (
+                  <code>worker.ts</code> &amp; <code>wrangler.toml</code>).
                 </p>
               </div>
               <button
@@ -1268,56 +1268,55 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
 
             <div className="p-5 overflow-y-auto space-y-4 text-xs text-slate-700 leading-relaxed">
               <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950">
-                <strong>Arsitektur Siap Cloudflare Edge:</strong> Seluruh rute
-                backend (<code>/api/auth/*</code>, <code>/api/sheets-config</code>,
-                dan <code>/api/sheets-proxy</code>) berjalan otomatis sebagai{' '}
-                <strong>Cloudflare Pages Functions</strong> tanpa memerlukan
-                server VPS tambahan.
+                <strong>Arsitektur Cloudflare Worker + Static Assets:</strong>{' '}
+                Seluruh rute backend (<code>/api/auth/*</code>,{' '}
+                <code>/api/sheets-config</code>, dan{' '}
+                <code>/api/sheets-proxy</code>) dijalankan langsung oleh{' '}
+                <code>worker.ts</code>, sedangkan frontend Vite (
+                <code>./dist</code>) dilayani oleh Cloudflare Static Assets.
               </div>
 
               <ol className="list-decimal list-inside space-y-3 font-medium text-slate-800">
                 <li>
-                  <strong>Buka Dashboard Cloudflare:</strong> Masuk ke{' '}
+                  <strong>Pengaturan Build di Cloudflare Workers:</strong>{' '}
+                  Buka{' '}
                   <code className="bg-slate-100 px-1.5 py-0.5 rounded">
-                    https://dash.cloudflare.com/
-                  </code>{' '}
-                  &rarr; pilih menu <strong>Workers &amp; Pages</strong> &rarr;
-                  klik <strong>Create</strong> &rarr; tab <strong>Pages</strong>{' '}
-                  &rarr; <strong>Connect to Git</strong> (atau unggah dengan{' '}
-                  <code>npx wrangler pages deploy dist</code>).
-                </li>
-                <li>
-                  <strong>Konfigurasi Build Settings:</strong>
+                    Workers &amp; Pages &rarr; aslam-ar-dagsap &rarr; Settings
+                    &rarr; Build
+                  </code>
+                  :
                   <ul className="list-disc list-inside ml-4 mt-1 space-y-1 text-slate-600 font-normal">
-                    <li>
-                      Framework preset: <strong>Vite</strong>
-                    </li>
                     <li>
                       Build command: <code>npm run build</code>
                     </li>
                     <li>
-                      Build output directory: <code>dist</code>
+                      Deploy command: <code>npx wrangler deploy</code>
                     </li>
                   </ul>
                 </li>
                 <li>
                   <strong>
-                    Tambahkan Environment Variables (Settings &rarr; Environment
-                    variables):
+                    Tambahkan Variables &amp; Secrets (Settings &rarr; Variables
+                    and Secrets):
                   </strong>
                   <ul className="list-disc list-inside ml-4 mt-1 space-y-1 text-slate-600 font-normal">
                     <li>
+                      <code>SHEETS_SPREADSHEET_ID</code>: ID Google Sheets
+                      &ldquo;Database Collection&rdquo; Anda (agar tab bulanan
+                      &amp; data faktur langsung terbaca).
+                    </li>
+                    <li>
                       <code>AR_ADMIN_PASSCODE</code>: Kode akses login Admin AR
-                      (minimal 8 karakter).
+                      (minimal 6 karakter).
                     </li>
                     <li>
                       <code>SHEETS_WEBAPP_URL</code>: URL Google Apps Script
-                      produksi yang berakhiran <code>/exec</code>.
+                      produksi yang berakhiran <code>/exec</code> (untuk tulis
+                      balik Kwitansi &amp; Status).
                     </li>
                     <li>
                       <code>SHEETS_SECRET_KEY</code>: Kunci rahasia yang sama
-                      dengan <code>SECRET_KEY</code> di Script Properties Apps
-                      Script.
+                      dengan <code>SECRET_KEY</code> di Apps Script.
                     </li>
                   </ul>
                 </li>

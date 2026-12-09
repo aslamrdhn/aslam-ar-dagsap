@@ -1,0 +1,951 @@
+/**
+ * Shared Cloudflare Edge API Handler (/api/*)
+ * Dipakai oleh Cloudflare Worker (worker.ts) dan Cloudflare Pages Function (functions/api/[[route]].ts).
+ * Menangani:
+ * - Autentikasi Admin (/api/auth/status, /api/auth/claim, /api/auth/login, /api/auth/logout)
+ * - Konfigurasi Server (/api/sheets-config)
+ * - Proxy Anti-SSRF Google Apps Script + Pembacaan Langsung Google Sheets (/api/sheets-proxy)
+ */
+
+export interface ApiEnv {
+  AR_ADMIN_PASSCODE?: string;
+  SHEETS_WEBAPP_URL?: string;
+  SHEETS_SPREADSHEET_ID?: string;
+  SHEETS_SECRET_KEY?: string;
+}
+
+const ALLOWED_SCRIPT_HOSTS = new Set([
+  'script.google.com',
+  'script.googleusercontent.com',
+  'docs.google.com',
+]);
+
+// Runtime fallback state within isolate for session configuration
+let runtimePasscode = '';
+let runtimeWebAppUrl = '';
+let runtimeSpreadsheetId = '';
+let runtimeSecretKey = '';
+let isolateSigningSecret = '';
+
+function extractSpreadsheetId(input: string): string {
+  const s = (input || '').trim();
+  if (!s) return '';
+  const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{20,})/);
+  if (urlMatch) return urlMatch[1];
+  if (/^[a-zA-Z0-9-_]{25,60}$/.test(s) && !s.startsWith('AKfycb')) {
+    return s;
+  }
+  return '';
+}
+
+function isAllowedAppsScriptUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('.googleusercontent.com')) return true;
+    if (!ALLOWED_SCRIPT_HOSTS.has(host)) return false;
+    if (
+      host === 'script.google.com' &&
+      !parsed.pathname.startsWith('/macros/s/')
+    ) {
+      return false;
+    }
+    if (
+      host === 'docs.google.com' &&
+      !parsed.pathname.startsWith('/spreadsheets/d/')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function maskAppsScriptUrl(rawUrl: string, spreadsheetId?: string): string {
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      const parts = u.pathname.split('/').filter(Boolean);
+      const deployId = parts[2] || '';
+      const tail = deployId.length > 8 ? `...${deployId.slice(-8)}` : deployId;
+      const end = parts[3] || 'exec';
+      return `${u.origin}/macros/s/${tail}/${end}`;
+    } catch {
+      return 'configured';
+    }
+  }
+  if (spreadsheetId) {
+    return `docs.google.com/spreadsheets/d/...${spreadsheetId.slice(-8)}`;
+  }
+  return '';
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function parseCsvRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field);
+        field = '';
+      } else if (ch === '\r') {
+        if (csvText[i + 1] === '\n') i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else if (ch === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+interface SpreadsheetTabMeta {
+  name: string;
+  gid: string;
+}
+
+async function fetchSpreadsheetTabs(
+  spreadsheetId: string
+): Promise<SpreadsheetTabMeta[]> {
+  const htmlUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    spreadsheetId
+  )}/htmlview`;
+  const resp = await fetch(htmlUrl);
+  if (!resp.ok) {
+    throw new Error(`Gagal membuka Google Sheets (HTTP ${resp.status}).`);
+  }
+  const html = await resp.text();
+  const tabs: SpreadsheetTabMeta[] = [];
+  const regex =
+    /items\.push\(\{name:\s*"([^"]+)"[^{}]*?gid:\s*"([0-9]+)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null) {
+    tabs.push({ name: match[1].trim(), gid: match[2].trim() });
+  }
+  return tabs;
+}
+
+function detectCsvHeaderAndMap(rows: string[][]) {
+  const maxScan = Math.min(5, rows.length);
+  if (maxScan === 0) return null;
+
+  let headerRowIdx = -1;
+  for (let r = 0; r < maxScan; r++) {
+    const joined = rows[r].join(' ').toLowerCase();
+    if (
+      (joined.includes('faktur') && joined.includes('pelanggan')) ||
+      joined.includes('no faktur') ||
+      joined.includes('nomor faktur')
+    ) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+  if (headerRowIdx === -1) return null;
+
+  const headers = rows[headerRowIdx].map((h) =>
+    String(h || '')
+      .trim()
+      .toLowerCase()
+  );
+  const findCol = (patterns: string[]) => {
+    for (let i = 0; i < headers.length; i++) {
+      for (const p of patterns) {
+        if (headers[i].includes(p)) return i;
+      }
+    }
+    return -1;
+  };
+
+  return {
+    headerRow: headerRowIdx + 1,
+    colMap: {
+      no:
+        findCol(['no.']) !== -1
+          ? findCol(['no.'])
+          : headers.indexOf('no'),
+      tglFaktur: findCol(['tgl faktur', 'tanggal faktur', 'tgl. faktur']),
+      noFaktur: findCol([
+        'nomor faktur',
+        'no faktur',
+        'no. faktur',
+        'no. invoice',
+      ]),
+      noKwitansi: findCol(['kwitansi']),
+      catatan: findCol(['catatan']),
+      namaPelanggan: findCol(['nama pelanggan', 'pelanggan', 'kastamer']),
+      nilaiFaktur: findCol(['nilai faktur', 'nominal']),
+      kolektor: findCol(['kolektor']),
+      tipeKegiatan: findCol(['tipe kegiatan', 'kegiatan']),
+      tanggalDibawa: findCol(['tanggal dibawa', 'dibawa']),
+      lokasiFaktur: findCol(['lokasi']),
+      hasil: findCol(['hasil', 'status']),
+    },
+  };
+}
+
+async function fetchFromSpreadsheetDirect(
+  spreadsheetId: string,
+  action: string,
+  requestedSheetName?: string
+): Promise<Record<string, unknown>> {
+  const tabs = await fetchSpreadsheetTabs(spreadsheetId);
+
+  if (action === 'ping' || action === 'listSheets') {
+    const invoiceTabs = tabs
+      .map((t) => t.name)
+      .filter(
+        (name) =>
+          !/jadwal\s*tukar\s*faktur|rekomendasi|otomasi|^master$|master\s*pelanggan/i.test(
+            name
+          )
+      )
+      .reverse();
+    return {
+      ok: true,
+      sheets:
+        invoiceTabs.length > 0
+          ? invoiceTabs
+          : ['DES 2026', 'NOV 26', 'OKT 26'],
+    };
+  }
+
+  if (action === 'getMaster') {
+    const masterTab = tabs.find((t) =>
+      t.name.toLowerCase().includes('jadwal tukar faktur')
+    );
+    const csvUrl = masterTab
+      ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+          spreadsheetId
+        )}/export?format=csv&gid=${encodeURIComponent(masterTab.gid)}`
+      : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+          spreadsheetId
+        )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
+          'Copy of JADWAL TUKAR FAKTUR'
+        )}`;
+
+    const resp = await fetch(csvUrl);
+    if (!resp.ok) return { ok: true, customers: [] };
+    const csvText = await resp.text();
+    const data = parseCsvRows(csvText);
+    if (data.length < 2) return { ok: true, customers: [] };
+
+    const customers: Record<string, string>[] = [];
+    for (let i = 1; i < data.length; i++) {
+      const nama = String(data[i][0] || '').trim();
+      if (!nama || nama.toLowerCase() === 'nama pelanggan') continue;
+      customers.push({
+        namaPelanggan: nama,
+        kolektor: String(data[i][1] || '').trim(),
+        keteranganTF: String(data[i][2] || '').trim(),
+        kelengkapan: String(data[i][3] || '').trim(),
+        hariTF: String(data[i][5] || '').trim(),
+        jamTF: String(data[i][6] || '').trim(),
+        keterangan: String(data[i][9] || '').trim(),
+      });
+    }
+    return { ok: true, customers };
+  }
+
+  if (action === 'getData') {
+    const sheetName = (requestedSheetName || 'DES 2026').trim();
+    const matchedTab = tabs.find(
+      (t) => t.name.toLowerCase() === sheetName.toLowerCase()
+    );
+    const csvUrl = matchedTab
+      ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+          spreadsheetId
+        )}/export?format=csv&gid=${encodeURIComponent(matchedTab.gid)}`
+      : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+          spreadsheetId
+        )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
+
+    const resp = await fetch(csvUrl);
+    if (!resp.ok) {
+      return {
+        ok: false,
+        error: `Tab '${sheetName}' tidak ditemukan atau tidak dapat diakses.`,
+      };
+    }
+    const csvText = await resp.text();
+    const allRows = parseCsvRows(csvText);
+    const meta = detectCsvHeaderAndMap(allRows);
+    if (!meta || meta.colMap.noFaktur === -1) {
+      return {
+        ok: false,
+        error: `Header kolom 'Nomor Faktur' tidak ditemukan di tab ${sheetName}`,
+      };
+    }
+
+    const c = meta.colMap;
+    const getCell = (r: string[], idx: number) =>
+      idx >= 0 && idx < r.length ? String(r[idx] || '').trim() : '';
+
+    const rows: Record<string, unknown>[] = [];
+    for (let i = meta.headerRow; i < allRows.length; i++) {
+      const r = allRows[i];
+      const noFaktur = getCell(r, c.noFaktur);
+      const namaPelanggan = getCell(r, c.namaPelanggan);
+      if (!noFaktur && !namaPelanggan) continue;
+
+      rows.push({
+        rowIndex: i + 1,
+        no: getCell(r, c.no),
+        tglFaktur: getCell(r, c.tglFaktur),
+        noFaktur,
+        noKwitansi: getCell(r, c.noKwitansi),
+        catatan: getCell(r, c.catatan),
+        namaPelanggan,
+        nominal: getCell(r, c.nilaiFaktur),
+        kolektor: getCell(r, c.kolektor),
+        tipeKegiatan: getCell(r, c.tipeKegiatan),
+        tanggalDibawa: getCell(r, c.tanggalDibawa),
+        lokasiFaktur: getCell(r, c.lokasiFaktur),
+        hasil: getCell(r, c.hasil),
+      });
+    }
+
+    return {
+      ok: true,
+      sheetName: matchedTab ? matchedTab.name : sheetName,
+      total: rows.length,
+      rows,
+    };
+  }
+
+  return {
+    ok: false,
+    error: `Aksi '${action}' memerlukan koneksi Web App Google Apps Script (/exec).`,
+  };
+}
+
+async function getSigningSecret(env: ApiEnv): Promise<string> {
+  if (env.AR_ADMIN_PASSCODE && env.AR_ADMIN_PASSCODE.trim()) {
+    return `cf-ar-ops:${env.AR_ADMIN_PASSCODE.trim()}`;
+  }
+  if (runtimePasscode) {
+    return `cf-ar-ops:${runtimePasscode}`;
+  }
+  if (!isolateSigningSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    isolateSigningSecret = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return isolateSigningSecret;
+}
+
+async function signToken(secret: string, expMs: number): Promise<string> {
+  const payload = `admin.${expMs}`;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
+  const sigHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${payload}.${sigHex}`;
+}
+
+async function verifyToken(token: string, secret: string): Promise<boolean> {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'admin') return false;
+  const expMs = Number(parts[1]);
+  if (!Number.isFinite(expMs) || Date.now() > expMs) return false;
+  const expected = await signToken(secret, expMs);
+  if (expected.length !== token.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) {
+    mismatch |= expected.charCodeAt(i) ^ token.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+export async function handleApiRequest(
+  request: Request,
+  env: ApiEnv
+): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  const effectivePasscode = (
+    env.AR_ADMIN_PASSCODE ||
+    runtimePasscode ||
+    ''
+  ).trim();
+  const effectiveWebAppUrl = (
+    env.SHEETS_WEBAPP_URL ||
+    runtimeWebAppUrl ||
+    ''
+  ).trim();
+  const effectiveSpreadsheetId = extractSpreadsheetId(
+    env.SHEETS_SPREADSHEET_ID ||
+      runtimeSpreadsheetId ||
+      effectiveWebAppUrl ||
+      ''
+  );
+  const effectiveSecretKey = (
+    env.SHEETS_SECRET_KEY ||
+    runtimeSecretKey ||
+    ''
+  ).trim();
+
+  const authHeader = request.headers.get('Authorization') || '';
+  const bearerToken = authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const signingSecret = await getSigningSecret(env);
+  const isAuthenticated =
+    Boolean(effectivePasscode) &&
+    (await verifyToken(bearerToken, signingSecret));
+
+  // 1. GET /api/auth/status
+  if (path === '/api/auth/status' && method === 'GET') {
+    const hasCfg = Boolean(effectiveWebAppUrl || effectiveSpreadsheetId);
+    return jsonResponse({
+      ok: true,
+      authenticated: isAuthenticated,
+      requiresBootstrap: !effectivePasscode,
+      hasServerSheetsConfig: hasCfg,
+      sheetsConfigured: hasCfg,
+      maskedUrl: maskAppsScriptUrl(effectiveWebAppUrl, effectiveSpreadsheetId),
+    });
+  }
+
+  // 2. POST /api/auth/claim
+  if (path === '/api/auth/claim' && method === 'POST') {
+    if (effectivePasscode) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'Kode akses Admin sudah dikonfigurasi. Silakan gunakan form Login Admin.',
+        },
+        403
+      );
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      passcode?: string;
+    };
+    const pass = String(body.passcode || '').trim();
+    if (pass.length < 6) {
+      return jsonResponse(
+        { ok: false, error: 'Kode akses Admin minimal 6 karakter.' },
+        400
+      );
+    }
+    runtimePasscode = pass;
+    const secret = await getSigningSecret(env);
+    const token = await signToken(secret, Date.now() + 12 * 60 * 60 * 1000);
+    return jsonResponse({ ok: true, token });
+  }
+
+  // 3. POST /api/auth/login
+  if (path === '/api/auth/login' && method === 'POST') {
+    if (!effectivePasscode) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'Kode akses Admin belum dibuat. Silakan klaim kode akses pertama.',
+        },
+        400
+      );
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      passcode?: string;
+    };
+    const pass = String(body.passcode || '').trim();
+    if (!constantTimeEquals(pass, effectivePasscode)) {
+      return jsonResponse({ ok: false, error: 'Kode akses Admin salah.' }, 401);
+    }
+    const token = await signToken(
+      signingSecret,
+      Date.now() + 12 * 60 * 60 * 1000
+    );
+    return jsonResponse({ ok: true, token });
+  }
+
+  // 4. POST /api/auth/logout
+  if (path === '/api/auth/logout' && method === 'POST') {
+    return jsonResponse({ ok: true });
+  }
+
+  // 5. POST /api/sheets-config (Requires Admin Auth)
+  if (path === '/api/sheets-config' && method === 'POST') {
+    if (!isAuthenticated) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'Sesi Admin belum aktif. Silakan login terlebih dahulu.',
+        },
+        401
+      );
+    }
+
+    const body = (await request.json().catch(() => ({}))) as {
+      webAppUrl?: string;
+      secretKey?: string;
+      disconnect?: boolean;
+    };
+
+    if (body.disconnect) {
+      runtimeWebAppUrl = '';
+      runtimeSpreadsheetId = '';
+      runtimeSecretKey = '';
+      return jsonResponse({
+        ok: true,
+        hasServerSheetsConfig: false,
+        sheetsConfigured: false,
+        maskedUrl: '',
+      });
+    }
+
+    const nextUrl = String(body.webAppUrl || effectiveWebAppUrl || '').trim();
+    if (!nextUrl && !effectiveSpreadsheetId) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'Masukkan Web App URL (.../exec) atau URL Google Sheets terlebih dahulu.',
+        },
+        400
+      );
+    }
+
+    if (nextUrl) {
+      const extractedId = extractSpreadsheetId(nextUrl);
+      if (extractedId) {
+        runtimeSpreadsheetId = extractedId;
+      } else {
+        if (!isAllowedAppsScriptUrl(nextUrl)) {
+          return jsonResponse(
+            {
+              ok: false,
+              error:
+                'URL ditolak (proteksi SSRF): Hanya URL resmi script.google.com atau docs.google.com yang diizinkan.',
+            },
+            400
+          );
+        }
+        runtimeWebAppUrl = nextUrl;
+      }
+    }
+
+    if (typeof body.secretKey === 'string' && body.secretKey.trim()) {
+      runtimeSecretKey = body.secretKey.trim();
+    }
+
+    return jsonResponse({
+      ok: true,
+      hasServerSheetsConfig: true,
+      sheetsConfigured: true,
+      maskedUrl: maskAppsScriptUrl(
+        runtimeWebAppUrl || effectiveWebAppUrl,
+        runtimeSpreadsheetId || effectiveSpreadsheetId
+      ),
+    });
+  }
+
+  // 6. POST /api/sheets-proxy
+  if (path === '/api/sheets-proxy' && method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      action?: string;
+      sheetName?: string;
+      rows?: unknown[];
+      updates?: unknown[];
+      kwitansiCount?: number;
+      ttCount?: number;
+      overrideUrl?: string;
+      overrideKey?: string;
+    };
+
+    const effectiveAction = String(body.action || 'listSheets');
+    const READ_ONLY_ACTIONS = new Set([
+      'ping',
+      'listSheets',
+      'getData',
+      'getMaster',
+    ]);
+    const isReadOnly = READ_ONLY_ACTIONS.has(effectiveAction);
+
+    if (!isReadOnly || body.overrideUrl || body.overrideKey) {
+      if (!isAuthenticated) {
+        return jsonResponse(
+          {
+            ok: false,
+            errorType: 'UNAUTHORIZED_SESSION',
+            error:
+              'Sesi Admin belum aktif. Silakan login terlebih dahulu untuk menulis balik ke Google Sheets.',
+          },
+          401
+        );
+      }
+    }
+
+    const targetUrl = (
+      (typeof body.overrideUrl === 'string' && body.overrideUrl.trim()) ||
+      effectiveWebAppUrl ||
+      ''
+    ).trim();
+    const targetKey = (
+      (typeof body.overrideKey === 'string' && body.overrideKey.trim()) ||
+      effectiveSecretKey ||
+      ''
+    ).trim();
+
+    const overrideSpreadsheetId =
+      typeof body.overrideUrl === 'string'
+        ? extractSpreadsheetId(body.overrideUrl)
+        : '';
+    const activeSpreadsheetId =
+      overrideSpreadsheetId || effectiveSpreadsheetId;
+
+    const isDirectSheetUrl = Boolean(extractSpreadsheetId(targetUrl));
+    if ((!targetUrl || isDirectSheetUrl) && activeSpreadsheetId && isReadOnly) {
+      try {
+        const directData = await fetchFromSpreadsheetDirect(
+          activeSpreadsheetId,
+          effectiveAction,
+          body.sheetName
+        );
+        return jsonResponse({
+          ok: directData.ok !== false,
+          data: directData,
+          error: directData.error,
+        });
+      } catch (err) {
+        return jsonResponse({
+          ok: false,
+          errorType: 'NETWORK_ERROR',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (!targetUrl) {
+      return jsonResponse(
+        {
+          ok: false,
+          errorType: 'INVALID_URL',
+          error: 'URL Google Apps Script belum dikonfigurasi di server.',
+        },
+        400
+      );
+    }
+
+    if (!isAllowedAppsScriptUrl(targetUrl)) {
+      return jsonResponse(
+        {
+          ok: false,
+          errorType: 'SSRF_BLOCKED',
+          error: 'Host URL tidak berada dalam daftar izin Google Apps Script.',
+        },
+        403
+      );
+    }
+
+    const isDevUrl = targetUrl.endsWith('/dev') || targetUrl.includes('/dev?');
+
+    const outboundPayload = {
+      key: targetKey,
+      action: effectiveAction,
+      sheet: body.sheetName,
+      sheetName: body.sheetName,
+      rows: body.rows,
+      updates: body.updates,
+      kwitansiCount: body.kwitansiCount,
+      ttCount: body.ttCount,
+    };
+
+    const executeHop = async (
+      startUrl: string,
+      startMethod: 'POST' | 'GET',
+      postBodyStr?: string
+    ): Promise<{
+      loginRedirect?: boolean;
+      ssrfBlocked?: boolean;
+      httpStatus?: number;
+      rawText?: string;
+      error?: string;
+    }> => {
+      let currentUrl = startUrl;
+      let currentMethod: 'POST' | 'GET' = startMethod;
+      let currentBody: string | undefined = postBodyStr;
+
+      for (let hop = 0; hop < 4; hop++) {
+        if (!isAllowedAppsScriptUrl(currentUrl)) {
+          if (
+            currentUrl.includes('accounts.google.com') ||
+            currentUrl.includes('ServiceLogin')
+          ) {
+            return { loginRedirect: true, httpStatus: 302 };
+          }
+          return {
+            ssrfBlocked: true,
+            error: 'Redirect menuju host di luar Google Apps Script ditolak.',
+          };
+        }
+
+        const resp = await fetch(currentUrl, {
+          method: currentMethod,
+          redirect: 'manual',
+          headers:
+            currentMethod === 'POST'
+              ? {
+                  'Content-Type': 'text/plain;charset=utf-8',
+                  Accept: 'application/json, text/plain, */*',
+                }
+              : { Accept: 'application/json, text/plain, */*' },
+          body: currentMethod === 'POST' ? currentBody : undefined,
+        });
+
+        const loc = resp.headers.get('location') || '';
+        if (
+          loc &&
+          (resp.status === 301 ||
+            resp.status === 302 ||
+            resp.status === 303 ||
+            resp.status === 307 ||
+            resp.status === 308)
+        ) {
+          if (
+            loc.includes('accounts.google.com') ||
+            loc.includes('ServiceLogin')
+          ) {
+            return { loginRedirect: true, httpStatus: resp.status };
+          }
+          currentUrl = new URL(loc, currentUrl).toString();
+          currentMethod = 'GET';
+          currentBody = undefined;
+          continue;
+        }
+
+        const rawText = await resp.text();
+        return { httpStatus: resp.status, rawText };
+      }
+
+      return { error: 'Terlalu banyak redirect dari Google Apps Script.' };
+    };
+
+    try {
+      let hopRes = await executeHop(
+        targetUrl,
+        'POST',
+        JSON.stringify(outboundPayload)
+      );
+
+      const isSuccessfulJson = (raw?: string): boolean => {
+        if (!raw) return false;
+        const trimmed = raw.trim();
+        if (trimmed.startsWith('<')) return false;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            ok?: boolean;
+            error?: string;
+          };
+          return Boolean(parsed && parsed.ok !== false && !parsed.error);
+        } catch {
+          return false;
+        }
+      };
+
+      if (
+        !hopRes.loginRedirect &&
+        !hopRes.ssrfBlocked &&
+        isReadOnly &&
+        !isSuccessfulJson(hopRes.rawText)
+      ) {
+        const getUrl = new URL(targetUrl);
+        getUrl.searchParams.set('action', effectiveAction);
+        if (body.sheetName) {
+          getUrl.searchParams.set('sheet', String(body.sheetName));
+        }
+        if (targetKey) {
+          getUrl.searchParams.set('key', targetKey);
+        }
+        const getHopRes = await executeHop(getUrl.toString(), 'GET');
+        if (isSuccessfulJson(getHopRes.rawText) || !hopRes.rawText) {
+          hopRes = getHopRes;
+        }
+      }
+
+      if (
+        isReadOnly &&
+        activeSpreadsheetId &&
+        !isSuccessfulJson(hopRes.rawText)
+      ) {
+        try {
+          const directData = await fetchFromSpreadsheetDirect(
+            activeSpreadsheetId,
+            effectiveAction,
+            body.sheetName
+          );
+          if (directData.ok !== false) {
+            return jsonResponse({
+              ok: true,
+              data: directData,
+            });
+          }
+        } catch {
+          // lanjutkan pelaporan error di bawah
+        }
+      }
+
+      const rawText = hopRes.rawText || '';
+      const isLoginRedirect =
+        hopRes.loginRedirect ||
+        rawText.includes('accounts.google.com') ||
+        rawText.includes('ServiceLogin');
+
+      if (isLoginRedirect) {
+        return jsonResponse({
+          ok: false,
+          errorType: isDevUrl ? 'DEV_URL_USED' : 'GOOGLE_LOGIN_REDIRECT',
+          httpStatus: hopRes.httpStatus || 302,
+          error: isDevUrl
+            ? 'URL berakhiran /dev adalah Test Deployment yang wajib menggunakan sesi browser pemilik. Gunakan URL produksi berakhiran /exec.'
+            : 'Deployment Apps Script meminta Login Google. Pastikan "Siapa yang memiliki akses" disetel ke "Siapa saja" (Anyone).',
+        });
+      }
+
+      if (hopRes.ssrfBlocked) {
+        return jsonResponse(
+          {
+            ok: false,
+            errorType: 'SSRF_BLOCKED',
+            error: hopRes.error || 'Redirect ditolak.',
+          },
+          403
+        );
+      }
+
+      if (hopRes.error && hopRes.rawText === undefined) {
+        return jsonResponse(
+          {
+            ok: false,
+            errorType: 'NETWORK_ERROR',
+            error: hopRes.error,
+          },
+          502
+        );
+      }
+
+      if (
+        rawText.trim().startsWith('<!DOCTYPE html>') ||
+        rawText.trim().startsWith('<!doctype html>') ||
+        rawText.trim().startsWith('<html')
+      ) {
+        const titleMatch = rawText.match(/<title>([^<]+)<\/title>/i);
+        const bodyMatch = rawText.match(/class="errorMessage"[^>]*>([^<]+)</i);
+        const extractedError =
+          bodyMatch?.[1] ||
+          titleMatch?.[1] ||
+          'Apps Script mengembalikan halaman HTML, bukan JSON.';
+        return jsonResponse({
+          ok: false,
+          errorType: 'HTML_ERROR_RESPONSE',
+          httpStatus: hopRes.httpStatus,
+          error: `Google Apps Script Error: ${extractedError}`,
+        });
+      }
+
+      try {
+        const parsedJson = JSON.parse(rawText) as {
+          ok?: boolean;
+          error?: string;
+          message?: string;
+        };
+        return jsonResponse({
+          ok: parsedJson.ok !== false && !parsedJson.error,
+          errorType:
+            parsedJson.ok === false || parsedJson.error
+              ? 'SCRIPT_RETURNED_ERROR'
+              : undefined,
+          status: hopRes.httpStatus,
+          data: parsedJson,
+          error: parsedJson.error || parsedJson.message,
+        });
+      } catch {
+        return jsonResponse({
+          ok: false,
+          errorType: 'HTML_ERROR_RESPONSE',
+          status: hopRes.httpStatus,
+          error: `Respons dari Google Apps Script bukan format JSON valid: ${rawText.slice(
+            0,
+            120
+          )}`,
+        });
+      }
+    } catch (err) {
+      return jsonResponse(
+        {
+          ok: false,
+          errorType: 'NETWORK_ERROR',
+          error: err instanceof Error ? err.message : String(err),
+        },
+        502
+      );
+    }
+  }
+
+  return jsonResponse({ ok: false, error: 'Endpoint API tidak ditemukan.' }, 404);
+}

@@ -1,8 +1,9 @@
-name = "ar-ops-collector-hub"
-pages_build_output_dir = "dist"
-compatibility_date = "2026-12-01"
+name = "aslam-ar-dagsap"
+main = "worker.ts"
+compatibility_date = "2025-11-01"
 
-[vars]
-# Set AR_ADMIN_PASSCODE, SHEETS_WEBAPP_URL, and SHEETS_SECRET_KEY
-# as encrypted Environment Variables in https://dash.cloudflare.com/
-# (Workers & Pages -> ar-ops-collector-hub -> Settings -> Environment variables)
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
