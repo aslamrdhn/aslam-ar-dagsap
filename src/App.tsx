@@ -212,11 +212,15 @@ export function App() {
     []
   );
 
-  // Check server auth status on mount (does NOT pull Google Sheets data before login)
+  // Check server auth status on mount and auto-pull Google Sheets if configured on the server
   useEffect(() => {
     fetchServerAuthStatus().then((st) => {
       setAuthStatus(st);
+      if (st.hasServerSheetsConfig) {
+        loadTabFromGoogleSheets(undefined, true);
+      }
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Persist to localStorage automatically
@@ -307,7 +311,7 @@ export function App() {
 
   const handleSelectSheetTab = async (tabName: string) => {
     setActiveSheetTab(tabName);
-    if (!isDemoMode && authStatus?.authenticated) {
+    if (!isDemoMode || authStatus?.hasServerSheetsConfig) {
       await loadTabFromGoogleSheets(tabName, false);
     } else {
       showToast(`Tab aktif diubah ke "${tabName}" (Mode Demo Lokal)`, 'info');

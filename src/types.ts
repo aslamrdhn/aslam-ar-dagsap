@@ -62,6 +62,7 @@ export interface OnlineChecklist {
 
 export interface InvoiceRecord {
   id: string;
+  noUrut?: number;            // nomor urut pada Kolom A ("No") di Google Sheets (misal: 275..298)
   rowIndex?: number;          // nomor baris asli di Google Sheets untuk writeBack presisi
   sheetName?: string;         // nama tab bulan di Google Sheets (misal: "DES 2026")
   noFaktur: string;

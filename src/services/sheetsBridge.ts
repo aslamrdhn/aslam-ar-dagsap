@@ -201,7 +201,14 @@ const INDO_MONTH_MAP: Record<string, string> = {
  */
 export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
   if (!raw) return fallbackYmd;
-  const s = String(raw).trim();
+  // Buang awalan nama hari seperti "Rabu, 09 Desember 2026" atau "Kamis, 10 Desember 2026"
+  const s = String(raw)
+    .trim()
+    .replace(
+      /^(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|mon|tue|wed|thu|fri|sat|sun)[a-z']*\s*,\s*/i,
+      ''
+    )
+    .trim();
   if (!s) return fallbackYmd;
 
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
@@ -454,8 +461,13 @@ export function normalizeSheetRowToInvoice(
   const rowIndexRaw = pickField(raw, ['rowIndex', 'row', '_row', 'baris']);
   const rowIndex = rowIndexRaw ? Number(rowIndexRaw) : idx + 2;
 
+  const noUrutRaw = pickField(raw, ['no', 'no.', 'noUrut', 'nomor urut'], ['faktur', 'kwitansi', 'invoice', 'tanda']);
+  const parsedNoUrut = noUrutRaw !== undefined ? parseInt(String(noUrutRaw).replace(/[^\d]/g, ''), 10) : NaN;
+  const noUrut = !isNaN(parsedNoUrut) && parsedNoUrut > 0 ? parsedNoUrut : Math.max(1, rowIndex - 1);
+
   return {
     id: `${sanitizeInvoiceId(noFaktur)}_${sheetName}_${rowIndex}`,
+    noUrut,
     rowIndex,
     sheetName,
     noFaktur,
@@ -747,6 +759,17 @@ async function callServerSheetsProxy(payload: {
   }
 }
 
+export function filterMonthlyInvoiceTabs(rawTabs: string[]): string[] {
+  const cleaned = rawTabs.map((t) => String(t).trim()).filter(Boolean);
+  const filtered = cleaned.filter(
+    (name) =>
+      !/jadwal\s*tukar\s*faktur|rekomendasi|otomasi|^master$|master\s*pelanggan/i.test(
+        name
+      )
+  );
+  return filtered.length > 0 ? filtered : cleaned;
+}
+
 export async function pingSheetsBridge(override?: {
   webAppUrl?: string;
   secretKey?: string;
@@ -767,11 +790,12 @@ export async function pingSheetsBridge(override?: {
   }
 
   const json = res.data || {};
-  const sheets: string[] = Array.isArray(json.sheets)
+  const rawSheets: string[] = Array.isArray(json.sheets)
     ? json.sheets.map(String)
     : Array.isArray(json.data)
     ? json.data.map(String)
     : [];
+  const sheets = filterMonthlyInvoiceTabs(rawSheets);
 
   const counters =
     json.counters && typeof json.counters === 'object'
@@ -781,7 +805,7 @@ export async function pingSheetsBridge(override?: {
   return {
     ok: true,
     errorType: 'NONE',
-    message: `Terhubung ke Google Sheets! Ditemukan ${sheets.length} tab bulan.`,
+    message: `Terhubung ke Google Sheets! Ditemukan ${sheets.length} tab faktur bulanan.`,
     sheets,
     counters,
   };
@@ -798,7 +822,7 @@ export async function fetchSheetTabList(): Promise<string[]> {
     : Array.isArray(json.data)
     ? json.data
     : [];
-  return list.map(String);
+  return filterMonthlyInvoiceTabs(list.map(String));
 }
 
 export async function fetchSheetInvoices(sheetName: string): Promise<InvoiceRecord[]> {
@@ -834,6 +858,8 @@ export async function fetchSheetMasterCustomers(): Promise<CustomerMaster[]> {
   const json = res.data || {};
   const rawRows: Record<string, unknown>[] = Array.isArray(json.master)
     ? (json.master as Record<string, unknown>[])
+    : Array.isArray(json.customers)
+    ? (json.customers as Record<string, unknown>[])
     : Array.isArray(json.rows)
     ? (json.rows as Record<string, unknown>[])
     : [];
@@ -901,7 +927,12 @@ export async function writeBackToSheets(
   updates.forEach((u) => {
     const targetTab = (u.sheetName || defaultSheetName).trim();
     const list = bySheet.get(targetTab) || [];
-    list.push(u);
+    const normalizedUpdate: SheetWriteBackUpdate = {
+      ...u,
+      hasil: u.hasil ?? u.status,
+      status: u.status ?? u.hasil,
+    };
+    list.push(normalizedUpdate);
     bySheet.set(targetTab, list);
   });
 
@@ -935,12 +966,14 @@ export async function appendRowsToSheets(
     namaPelanggan: inv.namaPelanggan,
     nominal: inv.nominal,
     asalLokasi: inv.asalLokasi,
+    lokasiFaktur: inv.asalLokasi,
     kolektor: inv.kolektor,
     tipeKegiatan: inv.tipeKegiatan,
     tanggalDibawa: inv.tanggalDibawa || '',
     noKwitansi: inv.noKwitansi || '',
     noTandaTerima: inv.noTandaTerima || '',
     status: inv.status,
+    hasil: inv.status,
     catatan: inv.alasanPending || inv.catatan || '',
   }));
 

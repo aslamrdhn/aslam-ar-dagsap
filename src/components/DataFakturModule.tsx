@@ -75,6 +75,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
   const [filterCollector, setFilterCollector] = useState<string>('ALL');
   const [filterTglDibawa, setFilterTglDibawa] = useState<string>('');
   const [filterPrintStatus, setFilterPrintStatus] = useState<PrintFilterStatus>('ALL');
+  const [sortOrder, setSortOrder] = useState<'NEWEST_FIRST' | 'OLDEST_FIRST'>('NEWEST_FIRST');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
 
   // Pilihan Checkbox & Floating Action Bar
@@ -112,8 +113,21 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
     return Array.from(set);
   }, [invoices, settings.daftarKolektor]);
 
+  // Daftar Tanggal Dibawa unik di tab aktif (diurutkan dari tanggal terbaru seperti 10 Des 2026 & 09 Des 2026)
+  const availableTglDibawaList = useMemo(() => {
+    const counts = new Map<string, number>();
+    invoices.forEach((inv) => {
+      if (inv.tanggalDibawa) {
+        counts.set(inv.tanggalDibawa, (counts.get(inv.tanggalDibawa) || 0) + 1);
+      }
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 8);
+  }, [invoices]);
+
   const filteredInvoices = useMemo(() => {
-    return invoices.filter((inv) => {
+    const matches = invoices.filter((inv) => {
       // Filter Kolektor
       if (filterCollector !== 'ALL' && inv.kolektor !== filterCollector) {
         return false;
@@ -129,19 +143,28 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
       if (filterPrintStatus === 'SUDAH_CETAK' && !inv.noKwitansi) {
         return false;
       }
-      // Kotak Cari Cepat (5 digit terakhir noFaktur, noKwitansi, atau nama pelanggan)
+      // Kotak Cari Cepat (5 digit terakhir noFaktur, noUrut, noKwitansi, catatan, atau nama pelanggan)
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const last5 = inv.noFaktur.slice(-5).toLowerCase();
+        const noUrutStr = String(inv.noUrut || '').toLowerCase();
         const match =
           last5.includes(q) ||
+          noUrutStr === q ||
           inv.noFaktur.toLowerCase().includes(q) ||
           inv.namaPelanggan.toLowerCase().includes(q) ||
+          (inv.catatan || '').toLowerCase().includes(q) ||
           (inv.noKwitansi || '').toLowerCase().includes(q) ||
           (inv.noTandaTerima || '').toLowerCase().includes(q);
         if (!match) return false;
       }
       return true;
+    });
+
+    return [...matches].sort((a, b) => {
+      const idxA = a.rowIndex ?? a.noUrut ?? 0;
+      const idxB = b.rowIndex ?? b.noUrut ?? 0;
+      return sortOrder === 'NEWEST_FIRST' ? idxB - idxA : idxA - idxB;
     });
   }, [
     invoices,
@@ -149,6 +172,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
     filterTglDibawa,
     filterPrintStatus,
     searchQuery,
+    sortOrder,
   ]);
 
   const selectedInvoices = useMemo(
@@ -422,6 +446,21 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
             <option value="BELUM_KWITANSI">Belum Ada Kwitansi</option>
             <option value="SUDAH_CETAK">Sudah Cetak Kwitansi</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSortOrder((prev) =>
+                prev === 'NEWEST_FIRST' ? 'OLDEST_FIRST' : 'NEWEST_FIRST'
+              )
+            }
+            className="px-2.5 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg font-semibold text-slate-800 cursor-pointer"
+            title="Ubah urutan baris tabel (Baris Bawah/Terbaru vs Baris Atas/Awal)"
+          >
+            {sortOrder === 'NEWEST_FIRST'
+              ? 'Urutan: Baris Terbaru (Bawah → Atas)'
+              : 'Urutan: Baris Awal (Atas → Bawah)'}
+          </button>
         </div>
 
         {/* Kanan: Tombol + Tambah / Paste */}
@@ -434,6 +473,42 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
           + Tambah / Paste
         </button>
       </div>
+
+      {/* BARIS FILTER CEPAT TANGGAL DIBAWA (TERMASUK RABU 09 DES & KAMIS 10 DES 2026) */}
+      {availableTglDibawaList.length > 0 && (
+        <div className="bg-white px-3.5 py-2 border border-slate-200 rounded-lg flex flex-wrap items-center gap-1.5 no-print">
+          <span className="text-[11px] font-bold text-slate-500 mr-1">
+            Filter Cepat Tgl Dibawa:
+          </span>
+          <button
+            type="button"
+            onClick={() => setFilterTglDibawa('')}
+            className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+              filterTglDibawa === ''
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            Semua ({invoices.length})
+          </button>
+          {availableTglDibawaList.map(([tgl, count]) => (
+            <button
+              key={tgl}
+              type="button"
+              onClick={() =>
+                setFilterTglDibawa((prev) => (prev === tgl ? '' : tgl))
+              }
+              className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                filterTglDibawa === tgl
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {formatTanggalIndo(tgl)} ({count})
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* TABEL DATA PADAT & JELAS (tabular-nums) */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden no-print">
@@ -452,6 +527,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
                     className="rounded border-slate-300"
                   />
                 </th>
+                <th className="py-2.5 px-2 w-14">No</th>
                 <th className="py-2.5 px-3">Tgl Faktur &amp; No Faktur</th>
                 <th className="py-2.5 px-3">Nama Pelanggan (+ Jadwal TF)</th>
                 <th className="py-2.5 px-3 text-right">Nominal</th>
@@ -464,7 +540,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
             <tbody className="divide-y divide-slate-200 text-xs">
               {filteredInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-500">
+                  <td colSpan={9} className="py-10 text-center text-slate-500">
                     Tidak ada baris faktur yang cocok dengan filter di atas.
                   </td>
                 </tr>
@@ -497,6 +573,11 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
                         />
                       </td>
 
+                      {/* Kolom A: No Urut di Google Sheets (275..298) */}
+                      <td className="py-2.5 px-2 font-mono font-bold text-slate-700 tabular-nums whitespace-nowrap">
+                        {inv.noUrut ?? (inv.rowIndex ? inv.rowIndex - 1 : '-')}
+                      </td>
+
                       {/* Tgl Faktur & No Faktur */}
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="font-mono text-slate-900 tabular-nums">
@@ -509,9 +590,18 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
                         </div>
                       </td>
 
-                      {/* Nama Pelanggan + Info Jadwal TF dari Master */}
+                      {/* Nama Pelanggan + Catatan Kolom E + Info Jadwal TF dari Master */}
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900">{inv.namaPelanggan}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-900">
+                            {inv.namaPelanggan}
+                          </span>
+                          {inv.catatan && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-semibold">
+                              {inv.catatan}
+                            </span>
+                          )}
+                        </div>
                         {cust ? (
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             <span
