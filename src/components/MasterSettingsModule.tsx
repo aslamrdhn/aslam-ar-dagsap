@@ -496,6 +496,24 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
     webAppUrlInput.trim().endsWith('/dev') ||
     webAppUrlInput.includes('/dev?');
 
+  const isLibraryUrlActive =
+    webAppUrlInput.toLowerCase().includes('/macros/library/') ||
+    decodeURIComponent(webAppUrlInput).toLowerCase().includes('/macros/library/');
+
+  const handleUrlInputChange = (rawVal: string) => {
+    let cleaned = rawVal.trim();
+    try {
+      if (cleaned.startsWith('https://www.google.com/url')) {
+        const parsed = new URL(cleaned);
+        const q = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+        if (q) cleaned = q.trim();
+      }
+    } catch {
+      // keep rawVal
+    }
+    setWebAppUrlInput(cleaned);
+  };
+
   return (
     <div className="space-y-5">
       {/* KARTU 1: AUTENTIKASI ADMIN & KONEKSI SERVER GOOGLE SHEETS */}
@@ -629,19 +647,32 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             {/* Form Input URL & Secret Key ke Server Memory */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-6">
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  URL Google Apps Script (<code className="text-blue-700">/exec</code>) atau URL Google Sheets (<code className="text-emerald-700">docs.google.com/spreadsheets/d/...</code>)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    URL Google Apps Script (<code className="text-blue-700">/exec</code>) atau URL Google Sheets (<code className="text-emerald-700">docs.google.com/spreadsheets/d/...</code>)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWebAppUrlInput(
+                        'https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit'
+                      )
+                    }
+                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer"
+                  >
+                    Isi URL Sheets Database Collection
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={webAppUrlInput}
-                  onChange={(e) => setWebAppUrlInput(e.target.value)}
+                  onChange={(e) => handleUrlInputChange(e.target.value)}
                   placeholder={
                     authStatus.maskedUrl ||
                     'https://script.google.com/macros/s/.../exec atau URL Google Sheets'
                   }
                   className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
-                    isDevUrlActive
+                    isDevUrlActive || isLibraryUrlActive
                       ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
                       : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
                   }`}
@@ -682,6 +713,35 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Peringatan instan jika pengguna menempelkan URL Library (/macros/library/d/...) */}
+            {isLibraryUrlActive && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 text-xs space-y-1.5">
+                <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    PERHATIAN: URL yang Anda masukkan adalah URL &quot;Library / Pustaka&quot; (<code>/macros/library/d/...</code>), BUKAN URL Aplikasi Web!
+                  </span>
+                </div>
+                <p className="leading-relaxed">
+                  URL Library tidak dapat menerima koneksi HTTP. Cara mendapatkan URL Web App yang benar di Google Apps Script:
+                </p>
+                <ol className="list-decimal list-inside space-y-0.5 font-medium">
+                  <li>
+                    Klik tombol biru <strong>Terapkan (Deploy)</strong> di kanan atas editor Apps Script &rarr; pilih <strong>Penerapan baru (New deployment)</strong>.
+                  </li>
+                  <li>
+                    Klik ikon <strong>Roda Gigi (Pilih jenis / Select type)</strong> di sebelah kiri atas jendela popup &rarr; centang <strong>Aplikasi web (Web app)</strong> (jangan pilih Library/Pustaka).
+                  </li>
+                  <li>
+                    Setel <em>Jalankan sebagai</em>: <strong>Saya (Me)</strong> dan <em>Siapa yang memiliki akses</em>: <strong>Siapa saja (Anyone)</strong> &rarr; klik <strong>Terapkan</strong>.
+                  </li>
+                  <li>
+                    Salin <strong>URL aplikasi web</strong> yang berformat <code>https://script.google.com/macros/s/AKfycb.../exec</code> (atau tempel langsung URL Google Sheets Anda: <code>https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit</code>).
+                  </li>
+                </ol>
+              </div>
+            )}
           </div>
         )}
 
@@ -709,6 +769,20 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                 <p className="text-xs font-semibold leading-relaxed">
                   {diagnosis.message}
                 </p>
+                {!diagnosis.ok &&
+                  diagnosis.message.includes('unable to open the file at present') && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-white/90 border border-rose-300 text-slate-800 text-[11px] space-y-1">
+                      <div className="font-bold text-rose-800">
+                        Mengapa muncul &quot;Sorry, unable to open the file at present&quot;?
+                      </div>
+                      <p>
+                        Pesan ini muncul karena URL deployment lama (<code>...0siGMsWQ/exec</code>) yang tersimpan di variabel <code>SHEETS_WEBAPP_URL</code> Cloudflare Worker sudah <strong>diarsipkan (Archived)</strong> di Google Apps Script.
+                      </p>
+                      <p>
+                        <strong>Solusi:</strong> Buat deployment baru dengan jenis <strong>Aplikasi web (Web app)</strong> yang berakhiran <code>/exec</code> (bukan <code>/macros/library/</code>), lalu tempel di kotak URL di atas atau perbarui variabel <code>SHEETS_WEBAPP_URL</code> di Cloudflare Worker Settings &rarr; Variables and Secrets.
+                      </p>
+                    </div>
+                  )}
               </div>
             </div>
           </div>

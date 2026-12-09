@@ -202,9 +202,16 @@ export function App() {
   const [toasts, setToasts] = useState<ToastState[]>([]);
 
   const showToast = useCallback(
-    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    (message: string, type?: 'success' | 'error' | 'info') => {
+      const resolvedType: 'success' | 'error' | 'info' =
+        type ||
+        (/gagal|ditolak|salah|error|tidak valid|bukan url|unable to open/i.test(
+          message
+        )
+          ? 'error'
+          : 'success');
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, message, type }]);
+      setToasts((prev) => [...prev, { id, message, type: resolvedType }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4500);

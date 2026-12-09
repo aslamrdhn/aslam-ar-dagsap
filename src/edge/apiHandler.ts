@@ -14,21 +14,44 @@ export interface ApiEnv {
   SHEETS_SECRET_KEY?: string;
 }
 
+const DEFAULT_FALLBACK_SPREADSHEET_ID =
+  '12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw';
+
 const ALLOWED_SCRIPT_HOSTS = new Set([
   'script.google.com',
   'script.googleusercontent.com',
   'docs.google.com',
 ]);
 
-// Runtime fallback state within isolate for session configuration
+// Runtime override state within isolate (takes precedence over stale env vars!)
 let runtimePasscode = '';
-let runtimeWebAppUrl = '';
-let runtimeSpreadsheetId = '';
-let runtimeSecretKey = '';
+let runtimeWebAppUrl: string | null = null;
+let runtimeSpreadsheetId: string | null = null;
+let runtimeSecretKey: string | null = null;
+let runtimeDisconnected = false;
 let isolateSigningSecret = '';
 
+function unwrapGoogleRedirectUrl(rawInput: string): string {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.hostname === 'www.google.com' ||
+        parsed.hostname === 'google.com') &&
+      parsed.pathname === '/url'
+    ) {
+      const target = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+      if (target) return target.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return trimmed;
+}
+
 function extractSpreadsheetId(input: string): string {
-  const s = (input || '').trim();
+  const s = unwrapGoogleRedirectUrl(input);
   if (!s) return '';
   const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{20,})/);
   if (urlMatch) return urlMatch[1];
@@ -38,28 +61,65 @@ function extractSpreadsheetId(input: string): string {
   return '';
 }
 
-function isAllowedAppsScriptUrl(rawUrl: string): boolean {
+function validateGoogleEndpointUrl(rawUrl: string): {
+  allowed: boolean;
+  isLibraryUrl?: boolean;
+  isSpreadsheetUrl?: boolean;
+  reason?: string;
+} {
   try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
+    const unwrapped = unwrapGoogleRedirectUrl(rawUrl);
+    const parsed = new URL(unwrapped);
+    if (parsed.protocol !== 'https:') {
+      return {
+        allowed: false,
+        reason: 'URL wajib menggunakan protokol HTTPS.',
+      };
+    }
     const host = parsed.hostname.toLowerCase();
-    if (host.endsWith('.googleusercontent.com')) return true;
-    if (!ALLOWED_SCRIPT_HOSTS.has(host)) return false;
-    if (
-      host === 'script.google.com' &&
-      !parsed.pathname.startsWith('/macros/s/')
-    ) {
-      return false;
+    if (host.endsWith('.googleusercontent.com')) {
+      return { allowed: true };
     }
-    if (
-      host === 'docs.google.com' &&
-      !parsed.pathname.startsWith('/spreadsheets/d/')
-    ) {
-      return false;
+    if (!ALLOWED_SCRIPT_HOSTS.has(host)) {
+      return {
+        allowed: false,
+        reason: `Domain "${host}" ditolak. Gunakan URL resmi script.google.com (/macros/s/.../exec) atau docs.google.com (/spreadsheets/d/...).`,
+      };
     }
-    return true;
+    if (host === 'script.google.com') {
+      if (parsed.pathname.includes('/macros/library/')) {
+        return {
+          allowed: false,
+          isLibraryUrl: true,
+          reason:
+            'URL yang Anda masukkan adalah URL "Library / Pustaka" (/macros/library/d/...), BUKAN URL Aplikasi Web! Di Google Apps Script, klik Terapkan -> Deployment baru -> klik ikon Roda Gigi -> pilih "Aplikasi web" (Web app, jangan pilih Library) -> akses "Siapa saja" (Anyone) -> salin URL yang berakhiran /exec.',
+        };
+      }
+      if (!parsed.pathname.startsWith('/macros/s/')) {
+        return {
+          allowed: false,
+          reason:
+            'URL script.google.com harus berupa Web App deployment yang diawali /macros/s/.../exec (bukan link editor atau library).',
+        };
+      }
+      return { allowed: true };
+    }
+    if (host === 'docs.google.com') {
+      if (!parsed.pathname.startsWith('/spreadsheets/d/')) {
+        return {
+          allowed: false,
+          reason:
+            'URL docs.google.com harus berupa link Google Sheets (/spreadsheets/d/...).',
+        };
+      }
+      return { allowed: true, isSpreadsheetUrl: true };
+    }
+    return { allowed: true };
   } catch {
-    return false;
+    return {
+      allowed: false,
+      reason: 'Format URL tidak valid. Pastikan diawali https://',
+    };
   }
 }
 
@@ -427,26 +487,36 @@ export async function handleApiRequest(
   const method = request.method.toUpperCase();
 
   const effectivePasscode = (
-    env.AR_ADMIN_PASSCODE ||
     runtimePasscode ||
+    env.AR_ADMIN_PASSCODE ||
     ''
   ).trim();
-  const effectiveWebAppUrl = (
-    env.SHEETS_WEBAPP_URL ||
-    runtimeWebAppUrl ||
-    ''
-  ).trim();
-  const effectiveSpreadsheetId = extractSpreadsheetId(
-    env.SHEETS_SPREADSHEET_ID ||
-      runtimeSpreadsheetId ||
-      effectiveWebAppUrl ||
-      ''
-  );
-  const effectiveSecretKey = (
-    env.SHEETS_SECRET_KEY ||
-    runtimeSecretKey ||
-    ''
-  ).trim();
+
+  // PENTING: Nilai yang baru disimpan Admin di UI (runtimeWebAppUrl / runtimeSecretKey)
+  // WAJIB mengalahkan variabel lingkungan lama (env.SHEETS_WEBAPP_URL) yang mungkin sudah diarsipkan!
+  const effectiveWebAppUrl = runtimeDisconnected
+    ? ''
+    : (runtimeWebAppUrl !== null
+        ? runtimeWebAppUrl
+        : env.SHEETS_WEBAPP_URL || ''
+      ).trim();
+
+  const effectiveSpreadsheetId = runtimeDisconnected
+    ? ''
+    : extractSpreadsheetId(
+        (runtimeSpreadsheetId !== null
+          ? runtimeSpreadsheetId
+          : env.SHEETS_SPREADSHEET_ID || '') ||
+          effectiveWebAppUrl ||
+          DEFAULT_FALLBACK_SPREADSHEET_ID
+      );
+
+  const effectiveSecretKey = runtimeDisconnected
+    ? ''
+    : (runtimeSecretKey !== null
+        ? runtimeSecretKey
+        : env.SHEETS_SECRET_KEY || ''
+      ).trim();
 
   const authHeader = request.headers.get('Authorization') || '';
   const bearerToken = authHeader.startsWith('Bearer ')
@@ -548,6 +618,7 @@ export async function handleApiRequest(
     };
 
     if (body.disconnect) {
+      runtimeDisconnected = true;
       runtimeWebAppUrl = '';
       runtimeSpreadsheetId = '';
       runtimeSecretKey = '';
@@ -559,34 +630,29 @@ export async function handleApiRequest(
       });
     }
 
-    const nextUrl = String(body.webAppUrl || effectiveWebAppUrl || '').trim();
-    if (!nextUrl && !effectiveSpreadsheetId) {
-      return jsonResponse(
-        {
-          ok: false,
-          error:
-            'Masukkan Web App URL (.../exec) atau URL Google Sheets terlebih dahulu.',
-        },
-        400
-      );
-    }
+    runtimeDisconnected = false;
+    const rawInput = unwrapGoogleRedirectUrl(String(body.webAppUrl || ''));
 
-    if (nextUrl) {
-      const extractedId = extractSpreadsheetId(nextUrl);
-      if (extractedId) {
+    if (rawInput) {
+      const extractedId = extractSpreadsheetId(rawInput);
+      if (extractedId && !rawInput.includes('script.google.com')) {
+        // User menempelkan URL Google Sheets (docs.google.com/spreadsheets/d/...) atau ID Spreadsheet
         runtimeSpreadsheetId = extractedId;
+        runtimeWebAppUrl = '';
       } else {
-        if (!isAllowedAppsScriptUrl(nextUrl)) {
+        const check = validateGoogleEndpointUrl(rawInput);
+        if (!check.allowed) {
           return jsonResponse(
             {
               ok: false,
               error:
-                'URL ditolak (proteksi SSRF): Hanya URL resmi script.google.com atau docs.google.com yang diizinkan.',
+                check.reason ||
+                'URL ditolak: Gunakan URL Web App (/macros/s/.../exec) atau URL Google Sheets.',
             },
             400
           );
         }
-        runtimeWebAppUrl = nextUrl;
+        runtimeWebAppUrl = rawInput;
       }
     }
 
@@ -594,14 +660,22 @@ export async function handleApiRequest(
       runtimeSecretKey = body.secretKey.trim();
     }
 
+    const finalWebAppUrl =
+      runtimeWebAppUrl !== null
+        ? runtimeWebAppUrl
+        : (env.SHEETS_WEBAPP_URL || '').trim();
+    const finalSpreadsheetId =
+      runtimeSpreadsheetId !== null
+        ? runtimeSpreadsheetId
+        : extractSpreadsheetId(
+            env.SHEETS_SPREADSHEET_ID || DEFAULT_FALLBACK_SPREADSHEET_ID
+          );
+
     return jsonResponse({
       ok: true,
-      hasServerSheetsConfig: true,
-      sheetsConfigured: true,
-      maskedUrl: maskAppsScriptUrl(
-        runtimeWebAppUrl || effectiveWebAppUrl,
-        runtimeSpreadsheetId || effectiveSpreadsheetId
-      ),
+      hasServerSheetsConfig: Boolean(finalWebAppUrl || finalSpreadsheetId),
+      sheetsConfigured: Boolean(finalWebAppUrl || finalSpreadsheetId),
+      maskedUrl: maskAppsScriptUrl(finalWebAppUrl, finalSpreadsheetId),
     });
   }
 
@@ -657,9 +731,14 @@ export async function handleApiRequest(
         ? extractSpreadsheetId(body.overrideUrl)
         : '';
     const activeSpreadsheetId =
-      overrideSpreadsheetId || effectiveSpreadsheetId;
+      overrideSpreadsheetId ||
+      effectiveSpreadsheetId ||
+      DEFAULT_FALLBACK_SPREADSHEET_ID;
 
-    const isDirectSheetUrl = Boolean(extractSpreadsheetId(targetUrl));
+    const isDirectSheetUrl =
+      Boolean(extractSpreadsheetId(targetUrl)) &&
+      !targetUrl.includes('script.google.com');
+
     if ((!targetUrl || isDirectSheetUrl) && activeSpreadsheetId && isReadOnly) {
       try {
         const directData = await fetchFromSpreadsheetDirect(
@@ -692,14 +771,17 @@ export async function handleApiRequest(
       );
     }
 
-    if (!isAllowedAppsScriptUrl(targetUrl)) {
+    const urlValidation = validateGoogleEndpointUrl(targetUrl);
+    if (!urlValidation.allowed) {
       return jsonResponse(
         {
           ok: false,
           errorType: 'SSRF_BLOCKED',
-          error: 'Host URL tidak berada dalam daftar izin Google Apps Script.',
+          error:
+            urlValidation.reason ||
+            'URL tidak berada dalam daftar izin Google Apps Script.',
         },
-        403
+        400
       );
     }
 
@@ -732,7 +814,8 @@ export async function handleApiRequest(
       let currentBody: string | undefined = postBodyStr;
 
       for (let hop = 0; hop < 4; hop++) {
-        if (!isAllowedAppsScriptUrl(currentUrl)) {
+        const hopCheck = validateGoogleEndpointUrl(currentUrl);
+        if (!hopCheck.allowed) {
           if (
             currentUrl.includes('accounts.google.com') ||
             currentUrl.includes('ServiceLogin')
@@ -741,7 +824,9 @@ export async function handleApiRequest(
           }
           return {
             ssrfBlocked: true,
-            error: 'Redirect menuju host di luar Google Apps Script ditolak.',
+            error:
+              hopCheck.reason ||
+              'Redirect menuju host di luar Google Apps Script ditolak.',
           };
         }
 
@@ -828,6 +913,8 @@ export async function handleApiRequest(
         }
       }
 
+      // Jika deployment Apps Script lama sudah diarsipkan ("Sorry, unable to open the file at present")
+      // atau mengarah ke Login Google (302), otomatis gunakan pembacaan langsung Google Sheets!
       if (
         isReadOnly &&
         activeSpreadsheetId &&
@@ -900,11 +987,16 @@ export async function handleApiRequest(
           bodyMatch?.[1] ||
           titleMatch?.[1] ||
           'Apps Script mengembalikan halaman HTML, bukan JSON.';
+        const isArchivedError = /unable to open the file at present|tidak dapat membuka file/i.test(
+          extractedError
+        );
         return jsonResponse({
           ok: false,
           errorType: 'HTML_ERROR_RESPONSE',
           httpStatus: hopRes.httpStatus,
-          error: `Google Apps Script Error: ${extractedError}`,
+          error: isArchivedError
+            ? 'Deployment Apps Script lama (...0siGMsWQ/exec) sudah diarsipkan/nonaktif di Google. Buat deployment baru bertipe "Aplikasi web" (bukan Library) dengan akses "Siapa saja", lalu simpan URL /exec barunya.'
+            : `Google Apps Script Error: ${extractedError}`,
         });
       }
 

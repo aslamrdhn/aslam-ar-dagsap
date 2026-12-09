@@ -35,8 +35,27 @@ function loadLocalEnvFiles() {
 
 loadLocalEnvFiles();
 
+function unwrapGoogleRedirectUrl(rawInput: string): string {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.hostname === 'www.google.com' ||
+        parsed.hostname === 'google.com') &&
+      parsed.pathname === '/url'
+    ) {
+      const target = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+      if (target) return target.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return trimmed;
+}
+
 function extractSpreadsheetId(input: string): string {
-  const s = (input || '').trim();
+  const s = unwrapGoogleRedirectUrl(input);
   if (!s) return '';
   const urlMatch = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{20,})/);
   if (urlMatch) return urlMatch[1];
@@ -63,7 +82,7 @@ function isAllowedAppsScriptUrl(
   reason?: string;
 } {
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(unwrapGoogleRedirectUrl(rawUrl));
     if (parsed.protocol !== 'https:') {
       return { allowed: false, reason: 'Hanya protokol HTTPS yang diizinkan.' };
     }
@@ -89,10 +108,18 @@ function isAllowedAppsScriptUrl(
     }
 
     if (host === 'script.google.com') {
+      if (parsed.pathname.startsWith('/macros/library/')) {
+        return {
+          allowed: false,
+          reason:
+            'URL yang Anda masukkan adalah URL Library (/macros/library/d/...), BUKAN URL Web App! Di Google Apps Script, klik "Terapkan" (Deploy) -> "Penerapan baru" -> klik ikon Roda Gigi di kiri atas -> pilih jenis "Aplikasi web" (Web app), BUKAN Library/Pustaka. Salin URL yang berakhiran /exec.',
+        };
+      }
       if (!parsed.pathname.startsWith('/macros/s/')) {
         return {
           allowed: false,
-          reason: 'Path URL script.google.com harus diawali /macros/s/...',
+          reason:
+            'URL script.google.com harus berupa Web App (/macros/s/.../exec). Pastikan Anda memilih jenis deployment "Aplikasi web" (Web app).',
         };
       }
       return { allowed: true };
@@ -410,12 +437,16 @@ async function fetchFromSpreadsheetDirect(
   };
 }
 
+const DEFAULT_FALLBACK_SPREADSHEET_ID =
+  '12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw';
+
 // Penyimpanan konfigurasi & sesi di memori server
 let runtimeWebAppUrl = (process.env.SHEETS_WEBAPP_URL || '').trim();
 let runtimeSecretKey = (process.env.SHEETS_SECRET_KEY || '').trim();
-let runtimeSpreadsheetId = extractSpreadsheetId(
-  process.env.SHEETS_SPREADSHEET_ID || process.env.SHEETS_WEBAPP_URL || ''
-);
+let runtimeSpreadsheetId =
+  extractSpreadsheetId(
+    process.env.SHEETS_SPREADSHEET_ID || process.env.SHEETS_WEBAPP_URL || ''
+  ) || DEFAULT_FALLBACK_SPREADSHEET_ID;
 
 // Hash password admin untuk First-Run Claim jika process.env.AR_ADMIN_PASSCODE belum disetel
 let claimedAdminSalt: string | null = null;
