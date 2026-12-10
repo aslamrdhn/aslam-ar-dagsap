@@ -169,92 +169,92 @@ export async function generateMergedPdfBundle(
       }
 
       const companyText = safeText(settings.namaPerusahaan) || 'PT. DAGSAP ENDURA EATORE';
-      const compWidth = fontBold.widthOfTextAtSize(companyText, 13);
+      const compWidth = fontBold.widthOfTextAtSize(companyText, 14);
       page.drawText(companyText, {
         x: width - margin - compWidth - 14,
-        y: topY - 26,
-        size: 13,
+        y: topY - 25,
+        size: 14,
         font: fontBold,
         color: rgb(0, 0, 0),
       });
 
       const titleText =
         chunks.length > 1
-          ? `Tanda Terima (Hal ${chunkIdx + 1}/${chunks.length})`
-          : 'Tanda Terima';
-      const titleWidth = fontBold.widthOfTextAtSize(titleText, 11);
+          ? `TANDA TERIMA (Hal ${chunkIdx + 1}/${chunks.length})`
+          : 'TANDA TERIMA';
+      const titleWidth = fontBold.widthOfTextAtSize(titleText, 13);
       page.drawText(titleText, {
         x: width - margin - titleWidth - 14,
         y: topY - 42,
-        size: 11,
+        size: 13,
         font: fontBold,
         color: rgb(0, 0, 0),
       });
 
-      const noTTText = safeText(`No: ${noTandaTerima}`);
-      const noTTWidth = fontMono.widthOfTextAtSize(noTTText, 8.5);
+      const noTTText = safeText(`No. TT: ${noTandaTerima}`);
+      const noTTWidth = fontBold.widthOfTextAtSize(noTTText, 10.5);
       page.drawText(noTTText, {
         x: width - margin - noTTWidth - 14,
-        y: topY - 54,
-        size: 8.5,
-        font: fontMono,
-        color: rgb(0.15, 0.15, 0.15),
-      });
-
-      page.drawLine({
-        start: { x: margin, y: topY - 60 },
-        end: { x: width - margin, y: topY - 60 },
-        thickness: 1,
+        y: topY - 56,
+        size: 10.5,
+        font: fontBold,
         color: rgb(0, 0, 0),
       });
 
-      const infoStartY = topY - 78;
+      page.drawLine({
+        start: { x: margin, y: topY - 63 },
+        end: { x: width - margin, y: topY - 63 },
+        thickness: 1.5,
+        color: rgb(0, 0, 0),
+      });
+
+      const infoStartY = topY - 82;
       page.drawText('Telah Terima Dari', {
         x: margin + 14,
         y: infoStartY,
-        size: 9.5,
-        font: fontRegular,
+        size: 11,
+        font: fontBold,
       });
       page.drawText(safeText(`:  ${settings.telahTerimaDari}`), {
-        x: margin + 115,
+        x: margin + 125,
         y: infoStartY,
-        size: 9.5,
+        size: 11,
         font: fontBold,
       });
 
       page.drawText('Untuk Finance', {
         x: margin + 14,
-        y: infoStartY - 16,
-        size: 9.5,
-        font: fontRegular,
+        y: infoStartY - 17,
+        size: 11,
+        font: fontBold,
       });
       page.drawText(safeText(`:  ${namaPelanggan}`), {
-        x: margin + 115,
-        y: infoStartY - 16,
-        size: 9.5,
+        x: margin + 125,
+        y: infoStartY - 17,
+        size: 11.5,
         font: fontBold,
       });
 
       page.drawText('Keterangan', {
         x: margin + 14,
-        y: infoStartY - 32,
-        size: 9.5,
-        font: fontRegular,
+        y: infoStartY - 34,
+        size: 11,
+        font: fontBold,
       });
       page.drawText(safeText(`:  ${keteranganTT || '-'}`), {
-        x: margin + 115,
-        y: infoStartY - 32,
-        size: 9.5,
-        font: fontRegular,
+        x: margin + 125,
+        y: infoStartY - 34,
+        size: 11,
+        font: fontBold,
       });
 
-      const tableTopY = infoStartY - 48;
+      const tableTopY = infoStartY - 50;
       const tableLeft = margin + 14;
       const tableWidth = boxWidth - 28;
-      const colNoW = 36;
-      const colTglW = 95;
-      const colFakW = 210;
-      const rowH = 18;
+      const colNoW = 40;
+      const colTglW = 100;
+      const colFakW = 205;
+      const rowH = 20;
 
       page.drawRectangle({
         x: tableLeft,
@@ -262,26 +262,26 @@ export async function generateMergedPdfBundle(
         width: tableWidth,
         height: rowH,
         borderColor: rgb(0, 0, 0),
-        borderWidth: 1,
+        borderWidth: 1.4,
       });
 
-      page.drawText('No.', { x: tableLeft + 8, y: tableTopY - 13, size: 9, font: fontBold });
+      page.drawText('No.', { x: tableLeft + 8, y: tableTopY - 14, size: 10.5, font: fontBold });
       page.drawText('Tgl', {
         x: tableLeft + colNoW + 8,
-        y: tableTopY - 13,
-        size: 9,
+        y: tableTopY - 14,
+        size: 10.5,
         font: fontBold,
       });
       page.drawText('No Faktur', {
         x: tableLeft + colNoW + colTglW + 8,
-        y: tableTopY - 13,
-        size: 9,
+        y: tableTopY - 14,
+        size: 10.5,
         font: fontBold,
       });
       page.drawText('Nilai Faktur', {
         x: tableLeft + colNoW + colTglW + colFakW + 8,
-        y: tableTopY - 13,
-        size: 9,
+        y: tableTopY - 14,
+        size: 10.5,
         font: fontBold,
       });
 
@@ -299,36 +299,36 @@ export async function generateMergedPdfBundle(
           width: tableWidth,
           height: rowH,
           borderColor: rgb(0, 0, 0),
-          borderWidth: 0.8,
+          borderWidth: 1.1,
         });
 
         page.drawText(`${globalNo}.`, {
           x: tableLeft + 8,
           y: currentY + 5,
-          size: 9,
-          font: fontMono,
+          size: 10.5,
+          font: fontBold,
         });
 
         if (inv) {
           page.drawText(safeText(formatTanggalIndo(inv.tglFaktur)), {
             x: tableLeft + colNoW + 8,
             y: currentY + 5,
-            size: 9,
-            font: fontMono,
+            size: 10.5,
+            font: fontBold,
           });
           page.drawText(safeText(inv.noFaktur), {
             x: tableLeft + colNoW + colTglW + 8,
             y: currentY + 5,
-            size: 9,
-            font: fontMono,
+            size: 10.5,
+            font: fontBold,
           });
           const valStr = safeText(formatRupiah(inv.nominal));
-          const valW = fontMono.widthOfTextAtSize(valStr, 9);
+          const valW = fontBold.widthOfTextAtSize(valStr, 10.5);
           page.drawText(valStr, {
             x: tableLeft + tableWidth - valW - 8,
             y: currentY + 5,
-            size: 9,
-            font: fontMono,
+            size: 10.5,
+            font: fontBold,
           });
         }
       }
@@ -338,7 +338,7 @@ export async function generateMergedPdfBundle(
         page.drawLine({
           start: { x: tableLeft + offsetX, y: tableTopY },
           end: { x: tableLeft + offsetX, y: tableBottomY },
-          thickness: 0.8,
+          thickness: 1.1,
           color: rgb(0, 0, 0),
         });
       });
@@ -351,50 +351,50 @@ export async function generateMergedPdfBundle(
         width: tableWidth,
         height: rowH + 2,
         borderColor: rgb(0, 0, 0),
-        borderWidth: 1,
+        borderWidth: 1.4,
       });
 
       page.drawText(chunks.length > 1 ? `TOTAL HAL ${chunkIdx + 1} :` : 'TOTAL :', {
-        x: tableLeft + colNoW + colTglW + colFakW - 75,
+        x: tableLeft + colNoW + colTglW + colFakW - 85,
         y: currentY + 6,
-        size: 9.5,
+        size: 11,
         font: fontBold,
       });
 
       const totalStr = safeText(formatRupiah(pageNominal));
-      const totalW = fontBold.widthOfTextAtSize(totalStr, 10);
+      const totalW = fontBold.widthOfTextAtSize(totalStr, 11.5);
       page.drawText(totalStr, {
         x: tableLeft + tableWidth - totalW - 8,
         y: currentY + 6,
-        size: 10,
+        size: 11.5,
         font: fontBold,
       });
 
       const signY = currentY - 26;
-      page.drawText('Menyerahkan', {
+      page.drawText('Menyerahkan,', {
         x: tableLeft + 36,
         y: signY,
-        size: 9.5,
+        size: 11,
         font: fontBold,
       });
-      page.drawText('Penerima', {
-        x: tableLeft + tableWidth - 110,
+      page.drawText('Penerima,', {
+        x: tableLeft + tableWidth - 115,
         y: signY,
-        size: 9.5,
+        size: 11,
         font: fontBold,
       });
 
       page.drawText('(.....................................)', {
         x: tableLeft + 14,
-        y: signY - 52,
-        size: 9,
-        font: fontRegular,
+        y: signY - 48,
+        size: 10.5,
+        font: fontBold,
       });
       page.drawText('(.....................................)', {
-        x: tableLeft + tableWidth - 145,
-        y: signY - 52,
-        size: 9,
-        font: fontRegular,
+        x: tableLeft + tableWidth - 160,
+        y: signY - 48,
+        size: 10.5,
+        font: fontBold,
       });
 
       page.drawText(
@@ -402,7 +402,7 @@ export async function generateMergedPdfBundle(
         {
           x: margin + 14,
           y: bottomY + 12,
-          size: 9,
+          size: 10,
           font: fontOblique,
         }
       );
