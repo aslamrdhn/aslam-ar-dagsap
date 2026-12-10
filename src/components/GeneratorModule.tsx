@@ -247,9 +247,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     let runningTTCounter = settings.counterTT + 1;
     const prefix = settings.prefixKwitansi || 'KW/DEE';
 
-    // 5.5" Continuous Form: 6 baris agar tidak meluber ke halaman ke-2 saat dicetak browser
-    const maxRowsPerTT =
-      settings.printerKalibrasi.ukuranKertas === 'PRS_5_5' ? 6 : 14;
+    // 2 dokumen per lembar 9.5" × 11" (masing-masing 5.5" / 138.5mm): maks 6 baris agar tidak meluber
+    const maxRowsPerTT = 6;
 
     customerGroups.forEach((cg) => {
       const customKet = keteranganOverrides[cg.namaPelanggan]?.trim();
@@ -1494,7 +1493,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      5 + settings.printerKalibrasi.offsetAtasMm
+                      4 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
@@ -1503,17 +1502,17 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   }}
                   className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-5 text-black print-sheet-half tanda-terima-sheet"
                 >
-                  <div className="min-h-[118mm] flex flex-col justify-between bg-white text-black font-normal">
+                  <div className="min-h-[118mm] print:min-h-0 print:h-full flex flex-col justify-between bg-white text-black font-normal">
                     <div>
                       {/* HEADER TANDA TERIMA */}
-                      <div className="flex items-start justify-between border-b-[1.5px] border-black pb-2 mb-3">
+                      <div className="flex items-start justify-between border-b-[1.5px] border-black pb-1.5 mb-2">
                         <div className="flex items-center gap-3.5">
                           {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
                             settings.logoBase64 && (
                               <img
                                 src={settings.logoBase64}
                                 alt="Logo"
-                                className="h-11 w-auto object-contain"
+                                className="h-10 w-auto object-contain"
                               />
                             )}
                           <div>
@@ -1538,7 +1537,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       </div>
 
                       {/* INFORMASI PELANGGAN & PENGIRIM */}
-                      <div className="text-[15px] leading-snug space-y-1 mb-3 font-normal">
+                      <div className="text-[15px] leading-snug space-y-0.5 mb-2 font-normal">
                         <div className="flex items-baseline">
                           <span className="inline-block w-44 shrink-0 font-normal">
                             Telah Terima Dari
@@ -1569,7 +1568,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       </div>
 
                       {/* TABEL DAFTAR FAKTUR */}
-                      <table className="w-full border-collapse border-[1.5px] border-black text-[15px] mb-3 font-normal">
+                      <table className="w-full border-collapse border-[1.5px] border-black text-[15px] mb-2 font-normal">
                         <thead>
                           <tr className="border-b-[1.5px] border-black font-normal text-[15px]">
                             <th className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center w-14 font-normal">
@@ -1625,22 +1624,22 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
                     {/* AREA TANDA TANGAN & CATATAN FOOTER */}
                     <div>
-                      <div className="grid grid-cols-2 gap-10 text-[15px] font-normal mt-2 mb-2">
+                      <div className="grid grid-cols-2 gap-10 text-[15px] font-normal mt-1.5 mb-1.5">
                         <div className="text-center">
                           <div className="font-normal">Menyerahkan,</div>
-                          <div className="mt-11 font-normal tracking-wider text-[14.5px]">
+                          <div className="mt-9 font-normal tracking-wider text-[14.5px]">
                             ( ............................................ )
                           </div>
                         </div>
                         <div className="text-center">
                           <div className="font-normal">Penerima,</div>
-                          <div className="mt-11 font-normal tracking-wider text-[14.5px]">
+                          <div className="mt-9 font-normal tracking-wider text-[14.5px]">
                             ( ............................................ )
                           </div>
                         </div>
                       </div>
 
-                      <div className="pt-1.5 border-t-[1.5px] border-black text-[13px] flex justify-between">
+                      <div className="pt-1 border-t-[1.5px] border-black text-[13px] flex justify-between">
                         <span className="font-normal italic">
                           Note : Tanda terima harap di / E-mail :{' '}
                           {settings.emailFooterTT}
@@ -1666,7 +1665,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       style={{
                         paddingTop: `${Math.max(
                           0,
-                          6 + settings.printerKalibrasi.offsetAtasMm
+                          5 + settings.printerKalibrasi.offsetAtasMm
                         )}mm`,
                         paddingLeft: `${Math.max(
                           0,
@@ -1675,7 +1674,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       }}
                       className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-5 text-black print-sheet-half kwitansi-fina-sheet"
                     >
-                      <div className="min-h-[124mm] flex flex-col justify-between bg-white text-black">
+                      <div className="min-h-[122mm] print:min-h-0 print:h-full flex flex-col justify-between bg-white text-black">
                         {/* HEADER ATAS: Kotak PT. DAGSAP ENDURA EATORE di Kiri & KWITANSI di Kanan */}
                         <div className="flex items-start justify-between gap-6">
                           {/* Kotak Kiri */}
@@ -1816,7 +1815,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     className="bg-white rounded-xl border border-slate-300 shadow-xs p-4 text-black print-sheet-half kwitansi-excel-sheet"
                   >
                     {/* Bingkai Utama Kwitansi Excel */}
-                    <div className="border-[1.5px] border-black flex min-h-[124mm] bg-white text-black">
+                    <div className="border-[1.5px] border-black flex min-h-[122mm] print:min-h-0 print:h-full bg-white text-black">
                       {/* Kolom Samping Kiri Vertikal (90 Derajat Bawah ke Atas) */}
                       <div className="w-[56px] shrink-0 border-r-[1.5px] border-black p-1.5 flex items-stretch justify-center">
                         <div className="border-[1.5px] border-black w-full flex items-center justify-center py-2 px-0.5">

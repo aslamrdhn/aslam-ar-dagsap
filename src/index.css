@@ -108,6 +108,7 @@
     margin: 0 !important;
     border: 0 !important;
     box-shadow: none !important;
+    background: #ffffff !important;
   }
 
   .print-canvas-wrapper {
@@ -115,37 +116,51 @@
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
+    background: #ffffff !important;
   }
 
-  .print-canvas-wrapper > * {
+  .print-canvas-wrapper > *,
+  .print-canvas-wrapper > * + * {
     margin: 0 !important;
+    margin-block: 0 !important;
   }
 
-  /* Aturan halaman Continuous Form 9.5 x 5.5 inch / 9.5 x 11 inch (Epson LX-300+II) */
+  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar, masing-masing 5.5 inch / 139mm) */
   .print-sheet-half {
+    box-sizing: border-box !important;
     width: 215mm !important;
     max-width: 215mm !important;
+    height: 138.5mm !important;
+    max-height: 138.5mm !important;
+    overflow: hidden !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
     background: #ffffff !important;
-    break-inside: avoid;
-    page-break-inside: avoid;
-    break-after: page;
-    page-break-after: always;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
     padding-right: 6mm !important;
-    padding-bottom: 4mm !important;
+    padding-bottom: 3mm !important;
+    margin: 0 !important;
+  }
+
+  /* Pindah halaman setiap selesai 2 dokumen (atas + bawah = 1 lembar 11 inch penuh) */
+  .print-sheet-half:nth-child(2n) {
+    break-after: page !important;
+    page-break-after: always !important;
   }
 
   .print-sheet-half:last-child {
-    break-after: auto;
-    page-break-after: auto;
+    break-after: auto !important;
+    page-break-after: auto !important;
   }
 
   .print-sheet-half table th,
   .print-sheet-half table td {
-    padding-top: 5px !important;
-    padding-bottom: 5px !important;
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
   }
 
   /* Manifest Kolektor multi-halaman */
