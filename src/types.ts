@@ -116,6 +116,7 @@ export interface AppSettings {
     ukuranKertas: 'PRS_5_5' | 'FULL_11' | 'A4';
     offsetAtasMm: number;
     offsetKiriMm: number;
+    tinggiSetengahHalamanMm?: number;
     tampilkanLogoDotMatrix: boolean;
     modeCondensed80Col: boolean;
   };

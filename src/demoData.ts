@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ukuranKertas: 'PRS_5_5',
     offsetAtasMm: 0,
     offsetKiriMm: 0,
+    tinggiSetengahHalamanMm: 114,
     tampilkanLogoDotMatrix: false,
     modeCondensed80Col: true,
   },

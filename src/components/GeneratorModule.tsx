@@ -247,8 +247,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     let runningTTCounter = settings.counterTT + 1;
     const prefix = settings.prefixKwitansi || 'KW/DEE';
 
-    // 2 dokumen per lembar 9.5" × 11" (masing-masing 5.5" / 138.5mm): maks 6 baris agar tidak meluber
-    const maxRowsPerTT = 6;
+    // 2 dokumen per lembar 9.5" × 11": maks 4 baris per Tanda Terima agar tanda tangan tidak pernah melewati garis sobekan tengah
+    const maxRowsPerTT = 4;
 
     customerGroups.forEach((cg) => {
       const customKet = keteranganOverrides[cg.namaPelanggan]?.trim();
@@ -1416,7 +1416,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-5 pt-1">
                 <div>
                   <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
                     <span>Geser Atas / Bawah (mm)</span>
@@ -1457,6 +1457,28 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     className="w-full accent-[#0066CC]"
                   />
                 </div>
+                <div>
+                  <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
+                    <span>Jarak Sobekan Tengah (mm)</span>
+                    <span className="font-mono font-semibold text-[#FFFFFF]">
+                      {settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114} mm
+                    </span>
+                  </label>
+                  <input
+                    type="range"
+                    min={95}
+                    max={135}
+                    value={
+                      settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114
+                    }
+                    onChange={(e) =>
+                      updateCalibration({
+                        tinggiSetengahHalamanMm: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#0066CC]"
+                  />
+                </div>
                 <div className="flex flex-col justify-center gap-1.5">
                   <label className="inline-flex items-center gap-2 text-xs text-[#FFFFFF] cursor-pointer">
                     <input
@@ -1480,6 +1502,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
           {/* TAB 1: DOT-MATRIX BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
           <div
+            style={
+              {
+                '--half-sheet-h': `${
+                  settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114
+                }mm`,
+              } as React.CSSProperties
+            }
             className={
               activeOutputTab === 'dotmatrix'
                 ? 'space-y-6 print-canvas-wrapper'
@@ -1493,158 +1522,154 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      4 + settings.printerKalibrasi.offsetAtasMm
+                      2 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
                       8 + settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-5 text-black print-sheet-half tanda-terima-sheet"
+                  className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-3 text-black print-sheet-half tanda-terima-sheet"
                 >
-                  <div className="min-h-[118mm] print:min-h-0 print:h-full flex flex-col justify-between bg-white text-black font-normal">
-                    <div>
-                      {/* HEADER TANDA TERIMA */}
-                      <div className="flex items-start justify-between border-b-[1.5px] border-black pb-1.5 mb-2">
-                        <div className="flex items-center gap-3.5">
-                          {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
-                            settings.logoBase64 && (
-                              <img
-                                src={settings.logoBase64}
-                                alt="Logo"
-                                className="h-10 w-auto object-contain"
-                              />
-                            )}
-                          <div>
-                            <div className="text-[15.5px] font-normal tracking-wide uppercase leading-snug">
-                              {settings.namaPerusahaan}
-                            </div>
-                            <div className="text-[21px] font-normal tracking-wider uppercase leading-tight mt-0.5">
-                              TANDA TERIMA
-                            </div>
-                          </div>
-                        </div>
-                        <div className="text-right font-normal">
-                          <div className="text-[15.5px] font-normal tracking-wide">
-                            No. TT : {tt.noTandaTerima}
-                          </div>
-                          {tt.totalHalaman > 1 && (
-                            <div className="text-[13.5px] font-normal mt-0.5">
-                              Hal : {tt.halamanKe} / {tt.totalHalaman}
-                            </div>
+                  <div className="bg-white text-black font-normal">
+                    {/* HEADER TANDA TERIMA */}
+                    <div className="flex items-start justify-between border-b-[1.5px] border-black pb-1 mb-1.5">
+                      <div className="flex items-center gap-3">
+                        {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
+                          settings.logoBase64 && (
+                            <img
+                              src={settings.logoBase64}
+                              alt="Logo"
+                              className="h-9 w-auto object-contain"
+                            />
                           )}
+                        <div>
+                          <div className="text-[15px] font-normal tracking-wide uppercase leading-snug">
+                            {settings.namaPerusahaan}
+                          </div>
+                          <div className="text-[20px] font-normal tracking-wider uppercase leading-tight">
+                            TANDA TERIMA
+                          </div>
                         </div>
                       </div>
-
-                      {/* INFORMASI PELANGGAN & PENGIRIM */}
-                      <div className="text-[15px] leading-snug space-y-0.5 mb-2 font-normal">
-                        <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-normal">
-                            Telah Terima Dari
-                          </span>
-                          <span className="mr-2 font-normal">:</span>
-                          <span className="font-normal">
-                            {settings.telahTerimaDari}
-                          </span>
+                      <div className="text-right font-normal">
+                        <div className="text-[15px] font-normal tracking-wide">
+                          No. TT : {tt.noTandaTerima}
                         </div>
-                        <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-normal">
-                            Untuk Finance
-                          </span>
-                          <span className="mr-2 font-normal">:</span>
-                          <span className="font-normal text-[15.5px] uppercase">
-                            {tt.namaPelanggan}
-                          </span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-normal">
-                            Keterangan
-                          </span>
-                          <span className="mr-2 font-normal">:</span>
-                          <span className="font-normal">
-                            {tt.keterangan || '-'}
-                          </span>
-                        </div>
+                        {tt.totalHalaman > 1 && (
+                          <div className="text-[13px] font-normal mt-0.5">
+                            Hal : {tt.halamanKe} / {tt.totalHalaman}
+                          </div>
+                        )}
                       </div>
-
-                      {/* TABEL DAFTAR FAKTUR */}
-                      <table className="w-full border-collapse border-[1.5px] border-black text-[15px] mb-2 font-normal">
-                        <thead>
-                          <tr className="border-b-[1.5px] border-black font-normal text-[15px]">
-                            <th className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center w-14 font-normal">
-                              No.
-                            </th>
-                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-center w-36 font-normal">
-                              Tgl
-                            </th>
-                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-left font-normal">
-                              No Faktur
-                            </th>
-                            <th className="px-3 py-1.5 text-right w-48 font-normal">
-                              Nilai Faktur
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {tt.invoices.map((inv, idx) => (
-                            <tr
-                              key={inv.id}
-                              className="border-b-[1.5px] border-black font-normal text-[15.5px]"
-                            >
-                              <td className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center font-normal">
-                                {idx + 1}.
-                              </td>
-                              <td className="border-r-[1.5px] border-black px-3 py-1.5 text-center font-normal">
-                                {formatTanggalIndo(inv.tglFaktur)}
-                              </td>
-                              <td className="border-r-[1.5px] border-black px-3 py-1.5 font-normal tracking-wide">
-                                {inv.noFaktur}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-normal tabular-nums">
-                                {formatRupiah(inv.nominal)}
-                              </td>
-                            </tr>
-                          ))}
-                          <tr className="border-t-[1.5px] border-black font-normal text-[16px]">
-                            <td
-                              colSpan={3}
-                              className="border-r-[1.5px] border-black px-3 py-1.5 text-right font-normal uppercase"
-                            >
-                              {tt.totalHalaman > 1
-                                ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
-                                : 'TOTAL :'}
-                            </td>
-                            <td className="px-3 py-1.5 text-right font-normal tabular-nums text-[16.5px]">
-                              {formatRupiah(tt.totalNominal)}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
                     </div>
 
-                    {/* AREA TANDA TANGAN & CATATAN FOOTER */}
-                    <div>
-                      <div className="grid grid-cols-2 gap-10 text-[15px] font-normal mt-1.5 mb-1.5">
-                        <div className="text-center">
-                          <div className="font-normal">Menyerahkan,</div>
-                          <div className="mt-9 font-normal tracking-wider text-[14.5px]">
-                            ( ............................................ )
-                          </div>
-                        </div>
-                        <div className="text-center">
-                          <div className="font-normal">Penerima,</div>
-                          <div className="mt-9 font-normal tracking-wider text-[14.5px]">
-                            ( ............................................ )
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-1 border-t-[1.5px] border-black text-[13px] flex justify-between">
-                        <span className="font-normal italic">
-                          Note : Tanda terima harap di / E-mail :{' '}
-                          {settings.emailFooterTT}
+                    {/* INFORMASI PELANGGAN & PENGIRIM */}
+                    <div className="text-[14.5px] leading-snug space-y-0.5 mb-2 font-normal">
+                      <div className="flex items-baseline">
+                        <span className="inline-block w-42 shrink-0 font-normal">
+                          Telah Terima Dari
+                        </span>
+                        <span className="mr-2 font-normal">:</span>
+                        <span className="font-normal">
+                          {settings.telahTerimaDari}
                         </span>
                       </div>
+                      <div className="flex items-baseline">
+                        <span className="inline-block w-42 shrink-0 font-normal">
+                          Untuk Finance
+                        </span>
+                        <span className="mr-2 font-normal">:</span>
+                        <span className="font-normal text-[15px] uppercase">
+                          {tt.namaPelanggan}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline">
+                        <span className="inline-block w-42 shrink-0 font-normal">
+                          Keterangan
+                        </span>
+                        <span className="mr-2 font-normal">:</span>
+                        <span className="font-normal">
+                          {tt.keterangan || '-'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* TABEL DAFTAR FAKTUR */}
+                    <table className="w-full border-collapse border-[1.5px] border-black text-[14.5px] mb-2 font-normal">
+                      <thead>
+                        <tr className="border-b-[1.5px] border-black font-normal text-[14.5px]">
+                          <th className="border-r-[1.5px] border-black px-2 py-1 text-center w-12 font-normal">
+                            No.
+                          </th>
+                          <th className="border-r-[1.5px] border-black px-2.5 py-1 text-center w-34 font-normal">
+                            Tgl
+                          </th>
+                          <th className="border-r-[1.5px] border-black px-2.5 py-1 text-left font-normal">
+                            No Faktur
+                          </th>
+                          <th className="px-2.5 py-1 text-right w-44 font-normal">
+                            Nilai Faktur
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tt.invoices.map((inv, idx) => (
+                          <tr
+                            key={inv.id}
+                            className="border-b-[1.5px] border-black font-normal text-[15px]"
+                          >
+                            <td className="border-r-[1.5px] border-black px-2 py-1 text-center font-normal">
+                              {idx + 1}.
+                            </td>
+                            <td className="border-r-[1.5px] border-black px-2.5 py-1 text-center font-normal">
+                              {formatTanggalIndo(inv.tglFaktur)}
+                            </td>
+                            <td className="border-r-[1.5px] border-black px-2.5 py-1 font-normal tracking-wide">
+                              {inv.noFaktur}
+                            </td>
+                            <td className="px-2.5 py-1 text-right font-normal tabular-nums">
+                              {formatRupiah(inv.nominal)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="border-t-[1.5px] border-black font-normal text-[15.5px]">
+                          <td
+                            colSpan={3}
+                            className="border-r-[1.5px] border-black px-2.5 py-1 text-right font-normal uppercase"
+                          >
+                            {tt.totalHalaman > 1
+                              ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
+                              : 'TOTAL :'}
+                          </td>
+                          <td className="px-2.5 py-1 text-right font-normal tabular-nums text-[15.5px]">
+                            {formatRupiah(tt.totalNominal)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+
+                    {/* AREA TANDA TANGAN & CATATAN FOOTER (Langsung di bawah tabel tanpa jeda kosong berlebih agar tidak melewati sobekan tengah) */}
+                    <div className="grid grid-cols-2 gap-10 text-[14.5px] font-normal mt-2 mb-1">
+                      <div className="text-center">
+                        <div className="font-normal">Menyerahkan,</div>
+                        <div className="mt-7 font-normal tracking-wider text-[14px]">
+                          ( ............................................ )
+                        </div>
+                      </div>
+                      <div className="text-center">
+                        <div className="font-normal">Penerima,</div>
+                        <div className="mt-7 font-normal tracking-wider text-[14px]">
+                          ( ............................................ )
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 border-t-[1.5px] border-black text-[12.5px] flex justify-between">
+                      <span className="font-normal italic">
+                        Note : Tanda terima harap di / E-mail :{' '}
+                        {settings.emailFooterTT}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1665,25 +1690,25 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       style={{
                         paddingTop: `${Math.max(
                           0,
-                          5 + settings.printerKalibrasi.offsetAtasMm
+                          2 + settings.printerKalibrasi.offsetAtasMm
                         )}mm`,
                         paddingLeft: `${Math.max(
                           0,
                           10 + settings.printerKalibrasi.offsetKiriMm
                         )}mm`,
                       }}
-                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-5 text-black print-sheet-half kwitansi-fina-sheet"
+                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-3 text-black print-sheet-half kwitansi-fina-sheet"
                     >
-                      <div className="min-h-[122mm] print:min-h-0 print:h-full flex flex-col justify-between bg-white text-black">
+                      <div className="bg-white text-black">
                         {/* HEADER ATAS: Kotak PT. DAGSAP ENDURA EATORE di Kiri & KWITANSI di Kanan */}
                         <div className="flex items-start justify-between gap-6">
                           {/* Kotak Kiri */}
                           <div className="w-[335px] border-[1.5px] border-black shrink-0">
-                            <div className="border-b-[1.5px] border-black py-1 px-2 text-center text-[15.5px] tracking-normal kwitansi-fina-sans">
+                            <div className="border-b-[1.5px] border-black py-0.5 px-2 text-center text-[15px] tracking-normal kwitansi-fina-sans">
                               {settings.namaPerusahaan ||
                                 'PT. DAGSAP ENDURA EATORE'}
                             </div>
-                            <div className="py-1.5 px-2 text-[12.5px] leading-[1.3] kwitansi-fina-sans">
+                            <div className="py-1 px-2 text-[12px] leading-[1.25] kwitansi-fina-sans">
                               <div>
                                 Jl. Cahaya Raya Kav H-3 Kawasan Industri Sentul
                               </div>
@@ -1695,14 +1720,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
                           {/* Header Kanan: KWITANSI + No. Faktur */}
                           <div className="w-[275px] shrink-0 mr-4">
-                            <div className="text-center text-[25px] leading-tight tracking-wide border-b-[1.5px] border-black pb-0.5 kwitansi-fina-sans">
+                            <div className="text-center text-[23px] leading-tight tracking-wide border-b-[1.5px] border-black pb-0.5 kwitansi-fina-sans">
                               KWITANSI
                             </div>
-                            <div className="pt-1.5 text-center leading-snug kwitansi-fina-sans">
-                              <div className="text-[13px] mb-0.5">
+                            <div className="pt-1 text-center leading-snug kwitansi-fina-sans">
+                              <div className="text-[12.5px] mb-0.5">
                                 No. Faktur
                               </div>
-                              <div className="text-[14px] break-words">
+                              <div className="text-[13.5px] break-words">
                                 {daftarNoFakturText}
                               </div>
                             </div>
@@ -1710,53 +1735,53 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         </div>
 
                         {/* ISI TENGAH: Tagihan ke, Terbilang, Tgl kirim */}
-                        <div className="mt-6 space-y-4 pr-4">
+                        <div className="mt-3 space-y-2 pr-4">
                           {/* Baris 1: Tagihan ke */}
                           <div className="flex items-baseline">
-                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                            <div className="w-[115px] shrink-0 text-[14.5px] kwitansi-fina-cursive">
                               Tagihan ke
                             </div>
-                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[16px] uppercase kwitansi-fina-sans">
+                            <div className="flex-1 border-b-[1.5px] border-black pb-0.5 pl-1 text-[15.5px] uppercase kwitansi-fina-sans">
                               {kw.namaPelanggan}
                             </div>
                           </div>
 
                           {/* Baris 2: Terbilang */}
-                          <div className="flex items-baseline pt-1">
-                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                          <div className="flex items-baseline pt-0.5">
+                            <div className="w-[115px] shrink-0 text-[14.5px] kwitansi-fina-cursive">
                               Terbilang
                             </div>
-                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[14.5px] kwitansi-fina-cursive">
+                            <div className="flex-1 border-b-[1.5px] border-black pb-0.5 pl-1 text-[14px] kwitansi-fina-cursive">
                               {terbilangKalimat(kw.totalNominal)}
                             </div>
                           </div>
 
                           {/* Baris 3: Tgl kirim */}
                           <div className="flex items-baseline pt-0.5">
-                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                            <div className="w-[115px] shrink-0 text-[14.5px] kwitansi-fina-cursive">
                               Tgl kirim
                             </div>
-                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[15.5px] kwitansi-fina-sans">
+                            <div className="flex-1 border-b-[1.5px] border-black pb-0.5 pl-1 text-[15px] kwitansi-fina-sans">
                               {formatTanggalFina(primaryTglKirim)}
                             </div>
                           </div>
                         </div>
 
-                        {/* BAGIAN TOTAL FAKTUR, TGL, & RUANG TEMPEL MATERAI 34mm DI ATAS FINANCE ACCOUNTING */}
-                        <div className="mt-6 pr-4">
+                        {/* BAGIAN TOTAL FAKTUR, TGL, & RUANG TEMPEL MATERAI DI ATAS FINANCE ACCOUNTING */}
+                        <div className="mt-3 pr-4">
                           <div className="flex items-end justify-between">
                             {/* Kiri: Total Faktur : | Rp. 137,117,138 */}
                             <div className="flex items-center">
-                              <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                              <div className="w-[115px] shrink-0 text-[14.5px] kwitansi-fina-cursive">
                                 Total Faktur :
                               </div>
-                              <div className="w-[245px] border-t-[1.5px] border-b-[1.5px] border-black py-1 px-1.5 text-[16px] kwitansi-fina-sans">
+                              <div className="w-[245px] border-t-[1.5px] border-b-[1.5px] border-black py-0.5 px-1.5 text-[15.5px] kwitansi-fina-sans">
                                 {formatRupiahFina(kw.totalNominal)}
                               </div>
                             </div>
 
                             {/* Kanan: Tgl   8 Des 2026 */}
-                            <div className="w-[175px] border-b-[1.5px] border-black pb-0.5 flex items-baseline justify-between text-[15px] kwitansi-fina-sans mr-12">
+                            <div className="w-[175px] border-b-[1.5px] border-black pb-0.5 flex items-baseline justify-between text-[14.5px] kwitansi-fina-sans mr-12">
                               <span>Tgl</span>
                               <span className="pr-3">
                                 {formatTanggalFina(primaryTglKirim)}
@@ -1765,30 +1790,30 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {showRekeningBcaOnFina && (
-                            <div className="mt-1.5 ml-[115px] text-[11.5px] font-semibold kwitansi-fina-sans">
+                            <div className="mt-1 ml-[115px] text-[11px] font-semibold kwitansi-fina-sans">
                               Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
                               ENDURA EATOR
                             </div>
                           )}
 
-                          {/* RUANG KHUSUS TEMPEL MATERAI FISIK (Tinggi 34mm / 3.4 cm, Lebar 42mm di atas Finance Accounting) */}
-                          <div className="flex justify-end pr-12 pt-1.5 pb-1">
-                            <div className="w-[165px] h-[33mm] flex items-center justify-center">
-                              <div className="w-[40mm] h-[28mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
+                          {/* RUANG KHUSUS TEMPEL MATERAI FISIK (Tinggi 25mm di atas Finance Accounting agar muat presisi 2 dokumen per lembar) */}
+                          <div className="flex justify-end pr-12 pt-1 pb-0.5">
+                            <div className="w-[165px] h-[25mm] flex items-center justify-center">
+                              <div className="w-[38mm] h-[23mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
                                 <span className="font-semibold">
                                   RUANG MATERAI
                                 </span>
-                                <span>(3.6 × 2.7 cm)</span>
+                                <span>(3.6 × 2.5 cm)</span>
                               </div>
                             </div>
                           </div>
 
                           {/* FOOTER BAWAH: ASLAM-12/9/2026-4:07:37 PM & Garis Atas Finance Accounting */}
                           <div className="flex items-end justify-between">
-                            <div className="ml-[55px] text-[12px] kwitansi-fina-sans">
+                            <div className="ml-[55px] text-[11.5px] kwitansi-fina-sans">
                               {finaTimestamp}
                             </div>
-                            <div className="w-[165px] mr-12 border-t-[1.5px] border-black pt-0.5 text-left text-[13.5px] kwitansi-fina-sans">
+                            <div className="w-[165px] mr-12 border-t-[1.5px] border-black pt-0.5 text-left text-[13px] kwitansi-fina-sans">
                               {settings.penandatanganKwitansi ||
                                 'Finance Accounting'}
                             </div>
@@ -1805,34 +1830,34 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        4 + settings.printerKalibrasi.offsetAtasMm
+                        2 + settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
                         5 + settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
-                    className="bg-white rounded-xl border border-slate-300 shadow-xs p-4 text-black print-sheet-half kwitansi-excel-sheet"
+                    className="bg-white rounded-xl border border-slate-300 shadow-xs p-3 text-black print-sheet-half kwitansi-excel-sheet"
                   >
                     {/* Bingkai Utama Kwitansi Excel */}
-                    <div className="border-[1.5px] border-black flex min-h-[122mm] print:min-h-0 print:h-full bg-white text-black">
+                    <div className="border-[1.5px] border-black flex bg-white text-black">
                       {/* Kolom Samping Kiri Vertikal (90 Derajat Bawah ke Atas) */}
-                      <div className="w-[56px] shrink-0 border-r-[1.5px] border-black p-1.5 flex items-stretch justify-center">
-                        <div className="border-[1.5px] border-black w-full flex items-center justify-center py-2 px-0.5">
+                      <div className="w-[54px] shrink-0 border-r-[1.5px] border-black p-1 flex items-stretch justify-center">
+                        <div className="border-[1.5px] border-black w-full flex items-center justify-center py-1.5 px-0.5">
                           <div className="kwitansi-vertical-banner text-center leading-tight tracking-tight select-none">
-                            <div className="text-[15px] font-extrabold tracking-wide uppercase">
+                            <div className="text-[14px] font-extrabold tracking-wide uppercase">
                               {settings.namaPerusahaan ||
                                 'PT. DAGSAP ENDURA EATORE'}
                             </div>
-                            <div className="text-[11px] font-bold">
+                            <div className="text-[10.5px] font-bold">
                               {settings.alamatBaris1 ||
                                 'Jl. Cahaya Raya Kav H-3'}
                             </div>
-                            <div className="text-[11px] font-bold">
+                            <div className="text-[10.5px] font-bold">
                               {settings.alamatBaris2 ||
                                 'Kawasan Industri Sentul Bogor'}
                             </div>
-                            <div className="text-[11px] font-bold">
+                            <div className="text-[10.5px] font-bold">
                               {settings.teleponFax ||
                                 'Tel. 021-87920420, Fax. 021-87920409'}
                             </div>
@@ -1846,43 +1871,43 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         <div>
                           {/* Baris 1: No. Kwitansi | KW0880 | Kotak Kanan Atas */}
                           <div className="flex items-stretch">
-                            <div className="w-[132px] shrink-0 pl-2.5 py-1.5 font-bold text-[13.5px] border-b border-dotted border-black flex items-center">
+                            <div className="w-[132px] shrink-0 pl-2.5 py-1 font-bold text-[13px] border-b border-dotted border-black flex items-center">
                               No. Kwitansi
                             </div>
-                            <div className="flex-1 px-2 py-1.5 font-bold text-[14.5px] border-b border-dotted border-black flex items-center">
+                            <div className="flex-1 px-2 py-1 font-bold text-[14px] border-b border-dotted border-black flex items-center">
                               {kw.noKwitansi}
                             </div>
-                            <div className="w-[215px] shrink-0 border-l-[1.5px] border-b-[1.5px] border-black px-2 py-1 flex items-center justify-center text-[11px] font-bold text-center">
+                            <div className="w-[215px] shrink-0 border-l-[1.5px] border-b-[1.5px] border-black px-2 py-0.5 flex items-center justify-center text-[11px] font-bold text-center">
                               &nbsp;
                             </div>
                           </div>
 
                           {/* Baris 2: Telah Terima dari */}
-                          <div className="flex items-baseline pt-2">
-                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                          <div className="flex items-baseline pt-1.5">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-0.5 font-bold text-[13px]">
                               Telah Terima dari
                             </div>
-                            <div className="flex-1 px-2 pb-1 font-bold text-[14.5px] border-b border-dotted border-black uppercase">
+                            <div className="flex-1 px-2 pb-0.5 font-bold text-[14px] border-b border-dotted border-black uppercase">
                               {kw.namaPelanggan}
                             </div>
                           </div>
 
                           {/* Baris 3: Terbilang */}
-                          <div className="flex items-baseline pt-3">
-                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                          <div className="flex items-baseline pt-2">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-0.5 font-bold text-[13px]">
                               Terbilang
                             </div>
-                            <div className="flex-1 px-2 pb-1 font-bold italic text-[14.5px] border-b border-dotted border-black">
+                            <div className="flex-1 px-2 pb-0.5 font-bold italic text-[14px] border-b border-dotted border-black">
                               {kw.terbilangText}
                             </div>
                           </div>
 
                           {/* Baris 4: Untuk pembayaran + baris-baris titik-titik seperti di Excel */}
-                          <div className="flex items-baseline pt-3">
-                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                          <div className="flex items-baseline pt-2">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-0.5 font-bold text-[13px]">
                               Untuk pembayaran
                             </div>
-                            <div className="flex-1 px-2 pb-1 font-bold text-[13px] border-b border-dotted border-black leading-snug break-words">
+                            <div className="flex-1 px-2 pb-0.5 font-bold text-[12.5px] border-b border-dotted border-black leading-snug break-words">
                               {kw.untukPembayaran}
                             </div>
                           </div>
@@ -1891,15 +1916,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           <div className="flex">
                             <div className="w-[132px] shrink-0" />
                             <div className="flex-1">
-                              <div className="h-5 border-b border-dotted border-black px-2 flex items-center text-[12px] font-bold">
+                              <div className="h-4.5 border-b border-dotted border-black px-2 flex items-center text-[11.5px] font-bold">
                                 Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
                                 ENDURA EATOR
                               </div>
-                              <div className="h-4 border-b border-dotted border-black" />
                               {/* Baris Tanggal: titik-titik di tengah + Jakarta, 9-Des-26 di kanan */}
                               <div className="flex items-end pt-0.5">
-                                <div className="flex-1 h-5 border-b border-dotted border-black" />
-                                <div className="w-[215px] shrink-0 text-center font-bold text-[13.5px] border-b border-dotted border-black pb-0.5">
+                                <div className="flex-1 h-4.5 border-b border-dotted border-black" />
+                                <div className="w-[215px] shrink-0 text-center font-bold text-[13px] border-b border-dotted border-black pb-0.5">
                                   {settings.kotaKwitansi || 'Jakarta'},{' '}
                                   {formatTanggalKwitansiPendek(kw.tanggal)}
                                 </div>
@@ -1908,28 +1932,28 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
                         </div>
 
-                        {/* Bagian Bawah: Kotak Total Faktur & Ruang Tempel Materai 33mm di Atas Finance Accounting */}
-                        <div className="mt-2">
+                        {/* Bagian Bawah: Kotak Total Faktur & Ruang Tempel Materai di Atas Finance Accounting */}
+                        <div className="mt-1">
                           <div className="flex items-center">
                             {/* Kotak Total Faktur */}
-                            <div className="flex-1 border-t-[1.5px] border-r-[1.5px] border-b-[1.5px] border-black flex items-center py-1.5 px-2.5">
-                              <span className="w-[122px] shrink-0 font-bold text-[14px]">
+                            <div className="flex-1 border-t-[1.5px] border-r-[1.5px] border-b-[1.5px] border-black flex items-center py-1 px-2.5">
+                              <span className="w-[122px] shrink-0 font-bold text-[13.5px]">
                                 Total Faktur
                               </span>
-                              <span className="font-bold text-[14px] mr-3">
+                              <span className="font-bold text-[13.5px] mr-3">
                                 Rp
                               </span>
-                              <span className="flex-1 text-right font-bold text-[15px] tabular-nums">
+                              <span className="flex-1 text-right font-bold text-[14.5px] tabular-nums">
                                 {formatAngkaKwitansiDesimal(kw.totalNominal)}
                               </span>
                             </div>
-                            {/* Ruang Tempel Materai Fisik di atas Finance Accounting (33mm) */}
-                            <div className="w-[215px] h-[33mm] shrink-0 flex items-center justify-center">
-                              <div className="w-[40mm] h-[27mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
+                            {/* Ruang Tempel Materai Fisik di atas Finance Accounting (25mm) */}
+                            <div className="w-[215px] h-[25mm] shrink-0 flex items-center justify-center">
+                              <div className="w-[38mm] h-[22mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
                                 <span className="font-semibold">
                                   RUANG MATERAI
                                 </span>
-                                <span>(3.6 × 2.7 cm)</span>
+                                <span>(3.6 × 2.5 cm)</span>
                               </div>
                             </div>
                           </div>
@@ -1939,7 +1963,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                             <div className="flex-1 pl-2.5 text-[11px] font-bold">
                               Rek. BCA: 566-042-9800 a/n PT. DAGSAP ENDURA EATOR
                             </div>
-                            <div className="w-[215px] shrink-0 text-center font-bold text-[14px]">
+                            <div className="w-[215px] shrink-0 text-center font-bold text-[13.5px]">
                               {settings.penandatanganKwitansi ||
                                 'Finance Accounting'}
                             </div>

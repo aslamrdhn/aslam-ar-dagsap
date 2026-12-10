@@ -125,13 +125,13 @@
     margin-block: 0 !important;
   }
 
-  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar, masing-masing 5.5 inch / 139mm) */
+  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar, kalibrasi presisi sobekan tengah 114mm) */
   .print-sheet-half {
     box-sizing: border-box !important;
     width: 215mm !important;
     max-width: 215mm !important;
-    height: 138.5mm !important;
-    max-height: 138.5mm !important;
+    height: var(--half-sheet-h, 114mm) !important;
+    max-height: var(--half-sheet-h, 114mm) !important;
     overflow: hidden !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -142,7 +142,7 @@
     break-after: auto !important;
     page-break-after: auto !important;
     padding-right: 6mm !important;
-    padding-bottom: 3mm !important;
+    padding-bottom: 1mm !important;
     margin: 0 !important;
   }
 
@@ -159,8 +159,8 @@
 
   .print-sheet-half table th,
   .print-sheet-half table td {
-    padding-top: 3px !important;
-    padding-bottom: 3px !important;
+    padding-top: 2.5px !important;
+    padding-bottom: 2.5px !important;
   }
 
   /* Manifest Kolektor multi-halaman */
