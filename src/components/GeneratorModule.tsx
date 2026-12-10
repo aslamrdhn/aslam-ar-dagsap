@@ -1503,10 +1503,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   }}
                   className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-5 text-black print-sheet-half tanda-terima-sheet"
                 >
-                  <div className="min-h-[118mm] flex flex-col justify-between bg-white text-black">
+                  <div className="min-h-[118mm] flex flex-col justify-between bg-white text-black font-normal">
                     <div>
                       {/* HEADER TANDA TERIMA */}
-                      <div className="flex items-start justify-between border-b-[2px] border-black pb-2 mb-3">
+                      <div className="flex items-start justify-between border-b-[1.5px] border-black pb-2 mb-3">
                         <div className="flex items-center gap-3.5">
                           {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
                             settings.logoBase64 && (
@@ -1517,20 +1517,20 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               />
                             )}
                           <div>
-                            <div className="text-[15.5px] font-extrabold tracking-wide uppercase leading-snug">
+                            <div className="text-[15.5px] font-normal tracking-wide uppercase leading-snug">
                               {settings.namaPerusahaan}
                             </div>
-                            <div className="text-[22px] font-black tracking-wider uppercase leading-tight mt-0.5">
+                            <div className="text-[21px] font-normal tracking-wider uppercase leading-tight mt-0.5">
                               TANDA TERIMA
                             </div>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-[15.5px] font-extrabold tracking-wide">
+                        <div className="text-right font-normal">
+                          <div className="text-[15.5px] font-normal tracking-wide">
                             No. TT : {tt.noTandaTerima}
                           </div>
                           {tt.totalHalaman > 1 && (
-                            <div className="text-[13.5px] font-bold mt-0.5">
+                            <div className="text-[13.5px] font-normal mt-0.5">
                               Hal : {tt.halamanKe} / {tt.totalHalaman}
                             </div>
                           )}
@@ -1538,50 +1538,50 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       </div>
 
                       {/* INFORMASI PELANGGAN & PENGIRIM */}
-                      <div className="text-[15px] leading-snug space-y-1 mb-3 font-bold">
+                      <div className="text-[15px] leading-snug space-y-1 mb-3 font-normal">
                         <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-bold">
+                          <span className="inline-block w-44 shrink-0 font-normal">
                             Telah Terima Dari
                           </span>
-                          <span className="mr-2 font-extrabold">:</span>
-                          <span className="font-extrabold">
+                          <span className="mr-2 font-normal">:</span>
+                          <span className="font-normal">
                             {settings.telahTerimaDari}
                           </span>
                         </div>
                         <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-bold">
+                          <span className="inline-block w-44 shrink-0 font-normal">
                             Untuk Finance
                           </span>
-                          <span className="mr-2 font-extrabold">:</span>
-                          <span className="font-extrabold text-[15.5px] uppercase">
+                          <span className="mr-2 font-normal">:</span>
+                          <span className="font-normal text-[15.5px] uppercase">
                             {tt.namaPelanggan}
                           </span>
                         </div>
                         <div className="flex items-baseline">
-                          <span className="inline-block w-44 shrink-0 font-bold">
+                          <span className="inline-block w-44 shrink-0 font-normal">
                             Keterangan
                           </span>
-                          <span className="mr-2 font-extrabold">:</span>
-                          <span className="font-bold">
+                          <span className="mr-2 font-normal">:</span>
+                          <span className="font-normal">
                             {tt.keterangan || '-'}
                           </span>
                         </div>
                       </div>
 
                       {/* TABEL DAFTAR FAKTUR */}
-                      <table className="w-full border-collapse border-[2px] border-black text-[15px] mb-3">
+                      <table className="w-full border-collapse border-[1.5px] border-black text-[15px] mb-3 font-normal">
                         <thead>
-                          <tr className="border-b-[2px] border-black font-extrabold text-[15px]">
-                            <th className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center w-14">
+                          <tr className="border-b-[1.5px] border-black font-normal text-[15px]">
+                            <th className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center w-14 font-normal">
                               No.
                             </th>
-                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-center w-36">
+                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-center w-36 font-normal">
                               Tgl
                             </th>
-                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-left">
+                            <th className="border-r-[1.5px] border-black px-3 py-1.5 text-left font-normal">
                               No Faktur
                             </th>
-                            <th className="px-3 py-1.5 text-right w-48">
+                            <th className="px-3 py-1.5 text-right w-48 font-normal">
                               Nilai Faktur
                             </th>
                           </tr>
@@ -1590,32 +1590,32 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           {tt.invoices.map((inv, idx) => (
                             <tr
                               key={inv.id}
-                              className="border-b-[1.5px] border-black font-bold text-[15.5px]"
+                              className="border-b-[1.5px] border-black font-normal text-[15.5px]"
                             >
-                              <td className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center font-extrabold">
+                              <td className="border-r-[1.5px] border-black px-2.5 py-1.5 text-center font-normal">
                                 {idx + 1}.
                               </td>
-                              <td className="border-r-[1.5px] border-black px-3 py-1.5 text-center font-bold">
+                              <td className="border-r-[1.5px] border-black px-3 py-1.5 text-center font-normal">
                                 {formatTanggalIndo(inv.tglFaktur)}
                               </td>
-                              <td className="border-r-[1.5px] border-black px-3 py-1.5 font-extrabold tracking-wide">
+                              <td className="border-r-[1.5px] border-black px-3 py-1.5 font-normal tracking-wide">
                                 {inv.noFaktur}
                               </td>
-                              <td className="px-3 py-1.5 text-right font-extrabold tabular-nums">
+                              <td className="px-3 py-1.5 text-right font-normal tabular-nums">
                                 {formatRupiah(inv.nominal)}
                               </td>
                             </tr>
                           ))}
-                          <tr className="border-t-[2px] border-black font-extrabold text-[16px]">
+                          <tr className="border-t-[1.5px] border-black font-normal text-[16px]">
                             <td
                               colSpan={3}
-                              className="border-r-[1.5px] border-black px-3 py-1.5 text-right font-extrabold uppercase"
+                              className="border-r-[1.5px] border-black px-3 py-1.5 text-right font-normal uppercase"
                             >
                               {tt.totalHalaman > 1
                                 ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
                                 : 'TOTAL :'}
                             </td>
-                            <td className="px-3 py-1.5 text-right font-black tabular-nums text-[16.5px]">
+                            <td className="px-3 py-1.5 text-right font-normal tabular-nums text-[16.5px]">
                               {formatRupiah(tt.totalNominal)}
                             </td>
                           </tr>
@@ -1625,23 +1625,23 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
                     {/* AREA TANDA TANGAN & CATATAN FOOTER */}
                     <div>
-                      <div className="grid grid-cols-2 gap-10 text-[15px] font-bold mt-2 mb-2">
+                      <div className="grid grid-cols-2 gap-10 text-[15px] font-normal mt-2 mb-2">
                         <div className="text-center">
-                          <div className="font-extrabold">Menyerahkan,</div>
-                          <div className="mt-11 font-extrabold tracking-wider text-[14.5px]">
+                          <div className="font-normal">Menyerahkan,</div>
+                          <div className="mt-11 font-normal tracking-wider text-[14.5px]">
                             ( ............................................ )
                           </div>
                         </div>
                         <div className="text-center">
-                          <div className="font-extrabold">Penerima,</div>
-                          <div className="mt-11 font-extrabold tracking-wider text-[14.5px]">
+                          <div className="font-normal">Penerima,</div>
+                          <div className="mt-11 font-normal tracking-wider text-[14.5px]">
                             ( ............................................ )
                           </div>
                         </div>
                       </div>
 
-                      <div className="pt-1.5 border-t-[2px] border-black text-[13px] flex justify-between">
-                        <span className="font-extrabold italic">
+                      <div className="pt-1.5 border-t-[1.5px] border-black text-[13px] flex justify-between">
+                        <span className="font-normal italic">
                           Note : Tanda terima harap di / E-mail :{' '}
                           {settings.emailFooterTT}
                         </span>
@@ -1700,10 +1700,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               KWITANSI
                             </div>
                             <div className="pt-1.5 text-center leading-snug kwitansi-fina-sans">
-                              <div className="text-[13px] font-bold mb-0.5">
+                              <div className="text-[13px] mb-0.5">
                                 No. Faktur
                               </div>
-                              <div className="text-[14px] font-bold break-words">
+                              <div className="text-[14px] break-words">
                                 {daftarNoFakturText}
                               </div>
                             </div>
