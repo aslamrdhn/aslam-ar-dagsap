@@ -16,8 +16,6 @@ import {
   Code2,
   Copy,
   ShieldAlert,
-  Lock,
-  LogOut,
   Cloud,
   Unplug,
 } from 'lucide-react';
@@ -33,9 +31,6 @@ import {
   SheetsDiagnosisResult,
   ServerAuthStatus,
   fetchServerAuthStatus,
-  claimInitialAdminPasscode,
-  loginAdminPasscode,
-  logoutAdminSession,
   saveServerSheetsConfig,
   pingSheetsBridge,
   copyTextSafe,
@@ -215,12 +210,10 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   onSheetsConnected,
   onNotify,
 }) => {
-  // Admin Auth state
-  const [passcodeInput, setPasscodeInput] = useState('');
-  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
-
-  // Server Sheets Connection form (sent to server memory, never stored in browser storage)
-  const [webAppUrlInput, setWebAppUrlInput] = useState('');
+  // Server Sheets Connection form
+  const [webAppUrlInput, setWebAppUrlInput] = useState(
+    'https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit'
+  );
   const [secretKeyInput, setSecretKeyInput] = useState('');
   const [isTestingSheets, setIsTestingSheets] = useState(false);
   const [diagnosis, setDiagnosis] = useState<SheetsDiagnosisResult | null>(null);
@@ -256,59 +249,9 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (passcodeInput.trim().length < 6) {
-      onNotify('Kode akses Admin minimal 6 karakter.');
-      return;
-    }
-
-    setIsSubmittingAuth(true);
-    try {
-      const res = authStatus?.requiresBootstrap
-        ? await claimInitialAdminPasscode(passcodeInput.trim())
-        : await loginAdminPasscode(passcodeInput.trim());
-
-      if (!res.ok) {
-        onNotify(res.message || 'Autentikasi gagal');
-        return;
-      }
-
-      setPasscodeInput('');
-      const updatedStatus = await fetchServerAuthStatus();
-      onAuthStatusChanged(updatedStatus);
-      onNotify('Sesi Admin aktif. Anda dapat mengelola koneksi Google Sheets.');
-
-      if (updatedStatus.hasServerSheetsConfig) {
-        const ping = await pingSheetsBridge();
-        setDiagnosis(ping);
-        if (ping.ok) {
-          await onSheetsConnected(ping.sheets || []);
-        }
-      }
-    } finally {
-      setIsSubmittingAuth(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    await logoutAdminSession();
-    const updatedStatus = await fetchServerAuthStatus();
-    onAuthStatusChanged(updatedStatus);
-    setDiagnosis(null);
-    onSwitchToDemoMode();
-    onNotify('Sesi Admin ditutup. Aplikasi kembali ke Mode Demo Lokal.');
-  };
-
   const runLiveDiagnosisAndSave = async () => {
-    if (!authStatus?.authenticated) {
-      onNotify('Silakan login sebagai Admin terlebih dahulu.');
-      return;
-    }
-
     setIsTestingSheets(true);
     try {
-      // Save to server memory if user typed a new URL or Secret Key
       if (webAppUrlInput.trim() || secretKeyInput.trim()) {
         const saveRes = await saveServerSheetsConfig({
           webAppUrl: webAppUrlInput.trim(),
@@ -338,11 +281,9 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   };
 
   const handleDisconnectToDemo = async () => {
-    if (authStatus?.authenticated) {
-      await saveServerSheetsConfig({ disconnect: true });
-      const nextAuth = await fetchServerAuthStatus();
-      onAuthStatusChanged(nextAuth);
-    }
+    await saveServerSheetsConfig({ disconnect: true });
+    const nextAuth = await fetchServerAuthStatus();
+    onAuthStatusChanged(nextAuth);
     setDiagnosis(null);
     onSwitchToDemoMode();
   };
@@ -516,7 +457,7 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* KARTU 1: AUTENTIKASI ADMIN & KONEKSI SERVER GOOGLE SHEETS */}
+      {/* KARTU 1: KONEKSI REALTIME GOOGLE SHEETS */}
       <div className="bg-white rounded-xl border-2 border-blue-600/80 shadow-xs p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -525,11 +466,10 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Autentikasi Admin &amp; Koneksi Google Sheets 2 Arah (Server Proxy)
+                Koneksi Realtime Google Sheets (Spreadsheet Langsung / Apps Script)
               </h2>
               <p className="text-xs text-slate-500">
-                URL Apps Script &amp; Secret Key disimpan eksklusif di server
-                (Environment Variables) dan tidak pernah diekspos ke browser.
+                Terhubung langsung ke Spreadsheet PT. Dagsap Endura Eatore untuk baca faktur realtime &amp; cetak ke Epson LX-300+II.
               </p>
             </div>
           </div>
@@ -559,191 +499,112 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               }`}
             >
               {isConnectedToSheets
-                ? `Terhubung: ${activeSheetTab}`
-                : 'Mode Demo Lokal'}
+                ? `Terhubung Realtime: ${activeSheetTab}`
+                : 'Mode Lokal'}
             </span>
           </div>
         </div>
 
-        {/* PANEL LOGIN / CLAIM ADMIN PASSCODE */}
-        {!authStatus?.authenticated ? (
-          <form
-            onSubmit={handleAuthSubmit}
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-          >
-            <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-              <div className="text-xs">
-                <div className="font-bold text-slate-900">
-                  {authStatus?.requiresBootstrap
-                    ? 'Langkah Pertama: Buat Kode Akses Admin AR (Minimal 8 Karakter)'
-                    : 'Login Admin AR Ops untuk Mengakses Google Sheets'}
-                </div>
-                <p className="text-slate-600 mt-0.5">
-                  {authStatus?.requiresBootstrap
-                    ? 'Variabel lingkungan AR_ADMIN_PASSCODE belum diatur di server. Tetapkan kode akses Admin untuk sesi server ini.'
-                    : 'Masukkan kode akses Admin AR (AR_ADMIN_PASSCODE) untuk membuka akses baca/tulis ke Google Sheets perusahaan.'}
-                </p>
-              </div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-emerald-50/80 border border-emerald-200 text-xs">
+            <div className="flex items-center gap-2 text-emerald-950 font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Status Koneksi:{' '}
+                {authStatus?.maskedUrl
+                  ? `Aktif (${authStatus.maskedUrl})`
+                  : 'Google Sheets Realtime Aktif (12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw)'}
+              </span>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="password"
-                value={passcodeInput}
-                onChange={(e) => setPasscodeInput(e.target.value)}
-                placeholder="Masukkan Kode Akses Admin (min. 8 karakter)..."
-                aria-label="Kode Akses Admin"
-                className="flex-1 min-w-[240px] px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              />
+            {isConnectedToSheets && (
               <button
-                type="submit"
-                disabled={isSubmittingAuth}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                type="button"
+                onClick={handleDisconnectToDemo}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5" />
-                {isSubmittingAuth
-                  ? 'Memverifikasi...'
-                  : authStatus?.requiresBootstrap
-                  ? 'Klaim & Aktifkan Sesi Admin'
-                  : 'Masuk sebagai Admin'}
+                <Unplug className="w-3 h-3" />
+                Gunakan Data Lokal
               </button>
-            </div>
-          </form>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-emerald-50/80 border border-emerald-200 text-xs">
-              <div className="flex items-center gap-2 text-emerald-950 font-semibold">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>
-                  Sesi Admin Terautentikasi •{' '}
-                  {authStatus.hasServerSheetsConfig
-                    ? `Endpoint Server Aktif (${authStatus.maskedUrl})`
-                    : 'URL Apps Script belum dikonfigurasi di server'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                {isConnectedToSheets && (
-                  <button
-                    type="button"
-                    onClick={handleDisconnectToDemo}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] cursor-pointer"
-                  >
-                    <Unplug className="w-3 h-3" />
-                    Putuskan Koneksi (Mode Demo)
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-[11px] cursor-pointer"
-                >
-                  <LogOut className="w-3 h-3" />
-                  Keluar Sesi Admin
-                </button>
-              </div>
-            </div>
-
-            {/* Form Input URL & Secret Key ke Server Memory */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-6">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    URL Google Apps Script (<code className="text-blue-700">/exec</code>) atau URL Google Sheets (<code className="text-emerald-700">docs.google.com/spreadsheets/d/...</code>)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setWebAppUrlInput(
-                        'https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit'
-                      )
-                    }
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer"
-                  >
-                    Isi URL Sheets Database Collection
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={webAppUrlInput}
-                  onChange={(e) => handleUrlInputChange(e.target.value)}
-                  placeholder={
-                    authStatus.maskedUrl ||
-                    'https://script.google.com/macros/s/.../exec atau URL Google Sheets'
-                  }
-                  className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
-                    isDevUrlActive || isLibraryUrlActive
-                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
-                      : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
-                  }`}
-                />
-              </div>
-
-              <div className="md:col-span-3">
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Secret Key (Properti Skrip <code>SECRET_KEY</code>)
-                </label>
-                <input
-                  type="password"
-                  value={secretKeyInput}
-                  onChange={(e) => setSecretKeyInput(e.target.value)}
-                  placeholder={
-                    authStatus.hasServerSheetsConfig
-                      ? '•••••••• (Sudah tersimpan di server)'
-                      : 'Masukkan SECRET_KEY...'
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-
-              <div className="md:col-span-3 flex gap-1.5">
-                <button
-                  onClick={runLiveDiagnosisAndSave}
-                  disabled={isTestingSheets}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-xs"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${
-                      isTestingSheets ? 'animate-spin' : ''
-                    }`}
-                  />
-                  {isTestingSheets
-                    ? 'Memeriksa...'
-                    : 'Tes Koneksi & Simpan di Server'}
-                </button>
-              </div>
-            </div>
-
-            {/* Peringatan instan jika pengguna menempelkan URL Library (/macros/library/d/...) */}
-            {isLibraryUrlActive && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 text-xs space-y-1.5">
-                <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
-                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
-                  <span>
-                    PERHATIAN: URL yang Anda masukkan adalah URL &quot;Library / Pustaka&quot; (<code>/macros/library/d/...</code>), BUKAN URL Aplikasi Web!
-                  </span>
-                </div>
-                <p className="leading-relaxed">
-                  URL Library tidak dapat menerima koneksi HTTP. Cara mendapatkan URL Web App yang benar di Google Apps Script:
-                </p>
-                <ol className="list-decimal list-inside space-y-0.5 font-medium">
-                  <li>
-                    Klik tombol biru <strong>Terapkan (Deploy)</strong> di kanan atas editor Apps Script &rarr; pilih <strong>Penerapan baru (New deployment)</strong>.
-                  </li>
-                  <li>
-                    Klik ikon <strong>Roda Gigi (Pilih jenis / Select type)</strong> di sebelah kiri atas jendela popup &rarr; centang <strong>Aplikasi web (Web app)</strong> (jangan pilih Library/Pustaka).
-                  </li>
-                  <li>
-                    Setel <em>Jalankan sebagai</em>: <strong>Saya (Me)</strong> dan <em>Siapa yang memiliki akses</em>: <strong>Siapa saja (Anyone)</strong> &rarr; klik <strong>Terapkan</strong>.
-                  </li>
-                  <li>
-                    Salin <strong>URL aplikasi web</strong> yang berformat <code>https://script.google.com/macros/s/AKfycb.../exec</code> (atau tempel langsung URL Google Sheets Anda: <code>https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit</code>).
-                  </li>
-                </ol>
-              </div>
             )}
           </div>
-        )}
+
+          {/* Form Input URL & Secret Key */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div className="md:col-span-6">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-[11px] font-bold text-slate-700">
+                  URL Google Sheets (<code className="text-emerald-700">docs.google.com/spreadsheets/d/...</code>) atau Apps Script (<code className="text-blue-700">/exec</code>)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWebAppUrlInput(
+                      'https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit'
+                    )
+                  }
+                  className="text-[11px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer"
+                >
+                  Isi URL Sheets Database Collection
+                </button>
+              </div>
+              <input
+                type="text"
+                value={webAppUrlInput}
+                onChange={(e) => handleUrlInputChange(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/12JsNdab744EOf2sXbrrpf7xt4Q8Tb9T4QBfd8sJXOGw/edit"
+                className={`w-full px-3 py-2 text-xs font-mono border rounded-lg focus:outline-none focus:ring-2 ${
+                  isDevUrlActive || isLibraryUrlActive
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20'
+                    : 'border-slate-300 focus:ring-blue-500/20 focus:border-blue-600'
+                }`}
+              />
+            </div>
+
+            <div className="md:col-span-3">
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Secret Key (Opsional untuk Apps Script)
+              </label>
+              <input
+                type="password"
+                value={secretKeyInput}
+                onChange={(e) => setSecretKeyInput(e.target.value)}
+                placeholder="Kosongkan jika pakai URL Sheets..."
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div className="md:col-span-3 flex gap-1.5">
+              <button
+                onClick={runLiveDiagnosisAndSave}
+                disabled={isTestingSheets}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    isTestingSheets ? 'animate-spin' : ''
+                  }`}
+                />
+                {isTestingSheets
+                  ? 'Menghubungkan...'
+                  : 'Hubungkan & Muat Data Sheets'}
+              </button>
+            </div>
+          </div>
+
+          {isLibraryUrlActive && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 text-xs space-y-1.5">
+              <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  PERHATIAN: URL yang Anda masukkan adalah URL &quot;Library / Pustaka&quot; (<code>/macros/library/d/...</code>), BUKAN URL Spreadsheet atau Web App!
+                </span>
+              </div>
+              <p className="leading-relaxed">
+                Klik tombol <strong>&quot;Isi URL Sheets Database Collection&quot;</strong> di atas untuk langsung terhubung ke Google Sheets Anda secara realtime.
+              </p>
+            </div>
+          )}
+        </div>
 
         {/* PANEL HASIL DIAGNOSIS SERVER */}
         {diagnosis && (
@@ -769,20 +630,6 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                 <p className="text-xs font-semibold leading-relaxed">
                   {diagnosis.message}
                 </p>
-                {!diagnosis.ok &&
-                  diagnosis.message.includes('unable to open the file at present') && (
-                    <div className="mt-2 p-2.5 rounded-lg bg-white/90 border border-rose-300 text-slate-800 text-[11px] space-y-1">
-                      <div className="font-bold text-rose-800">
-                        Mengapa muncul &quot;Sorry, unable to open the file at present&quot;?
-                      </div>
-                      <p>
-                        Pesan ini muncul karena URL deployment lama (<code>...0siGMsWQ/exec</code>) yang tersimpan di variabel <code>SHEETS_WEBAPP_URL</code> Cloudflare Worker sudah <strong>diarsipkan (Archived)</strong> di Google Apps Script.
-                      </p>
-                      <p>
-                        <strong>Solusi:</strong> Buat deployment baru dengan jenis <strong>Aplikasi web (Web app)</strong> yang berakhiran <code>/exec</code> (bukan <code>/macros/library/</code>), lalu tempel di kotak URL di atas atau perbarui variabel <code>SHEETS_WEBAPP_URL</code> di Cloudflare Worker Settings &rarr; Variables and Secrets.
-                      </p>
-                    </div>
-                  )}
               </div>
             </div>
           </div>
@@ -795,14 +642,14 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
           <div className="flex items-center gap-2">
             <Sliders className="w-4 h-4 text-blue-600" />
             <h3 className="text-sm font-bold text-slate-900">
-              Pengaturan Dokumen &amp; Kalibrasi Default Epson LX-300+II
+              Pengaturan Kwitansi (Format Excel KW0880 + Rekening BCA) &amp; Kalibrasi LX-300+II
             </h3>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Prefix Nomor Kwitansi
+                Prefix Nomor Kwitansi (mis. KW)
               </label>
               <input
                 type="text"
@@ -813,12 +660,13 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                     prefixKwitansi: e.target.value,
                   })
                 }
+                placeholder="KW"
                 className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg"
               />
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Counter Nomor Terakhir
+                Counter Nomor Terakhir (879 &rarr; KW0880)
               </label>
               <input
                 type="number"
@@ -834,7 +682,7 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Kota Cetak (Tanda Tangan)
+                Kota Cetak (mis. Jakarta)
               </label>
               <input
                 type="text"
@@ -845,10 +693,30 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                     kotaKwitansi: e.target.value,
                   })
                 }
-                placeholder="Depok / Jakarta"
+                placeholder="Jakarta"
                 className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              Nomor Rekening Bank pada Kwitansi (BCA PT. Dagsap Endura Eator)
+            </label>
+            <input
+              type="text"
+              value={
+                settings.rekeningBankKwitansi ||
+                'BCA 566-042-9800 a/n PT. DAGSAP ENDURA EATOR'
+              }
+              onChange={(e) =>
+                onUpdateSettings({
+                  ...settings,
+                  rekeningBankKwitansi: e.target.value,
+                })
+              }
+              className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-blue-50/40"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -870,7 +738,7 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Nama Penandatangan Default
+                Nama Penandatangan Kwitansi (mis. Finance Accounting)
               </label>
               <input
                 type="text"

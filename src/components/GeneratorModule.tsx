@@ -26,7 +26,14 @@ import {
 import {
   formatRupiah,
   formatTanggalIndo,
+  formatTanggalKwitansiPendek,
+  formatAngkaKwitansiDesimal,
   terbilang,
+  terbilangKalimat,
+  formatTanggalFina,
+  formatRupiahFina,
+  formatNoFakturPajak,
+  formatTimestampFina,
   formatNomorDokumen,
   getInfoHariIni,
 } from '../utils/terbilang';
@@ -103,6 +110,12 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   const [activeOutputTab, setActiveOutputTab] = useState<
     'dotmatrix' | 'escp' | 'pdf'
   >('dotmatrix');
+  const [kwitansiDesignMode, setKwitansiDesignMode] = useState<'FINA' | 'EXCEL'>(
+    'FINA'
+  );
+  const [showRekeningBcaOnFina, setShowRekeningBcaOnFina] =
+    useState<boolean>(false);
+  const [finaTimestamp] = useState<string>(() => formatTimestampFina('ASLAM'));
   const [modeOverrides, setModeOverrides] = useState<
     Record<string, AturanKwitansi>
   >({});
@@ -110,6 +123,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     Record<string, boolean>
   >({});
   const [keteranganOverrides, setKeteranganOverrides] = useState<
+    Record<string, string>
+  >({});
+  const [customNoKwitansiOverrides, setCustomNoKwitansiOverrides] = useState<
     Record<string, string>
   >({});
   const [reuseOldNumberOverrides, setReuseOldNumberOverrides] = useState<
@@ -286,12 +302,15 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       // 2. Kwitansi generation based on mode (Gabung / Pisah / Tidak Wajib)
       if (cg.activeMode === 'Gabung') {
         const kwLockKey = `KW_G_${cg.namaPelanggan}`;
+        const manualKw = customNoKwitansiOverrides[cg.namaPelanggan]?.trim();
         const existingKw = cg.canReuseGabungKw
           ? cg.invoices[0]?.noKwitansi
           : undefined;
 
         let noKw: string;
-        if (lockedNumbersMap[kwLockKey]) {
+        if (manualKw) {
+          noKw = manualKw;
+        } else if (lockedNumbersMap[kwLockKey]) {
           noKw = lockedNumbersMap[kwLockKey];
         } else if (cg.reuseOldNumber && existingKw) {
           noKw = existingKw;
@@ -300,9 +319,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           noKw = formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
         }
 
-        const defaultKet = `Pembayaran Faktur No. ${cg.invoices
-          .map((i) => i.noFaktur)
-          .join(', ')}`;
+        // Sesuai desain Excel user: daftar nomor faktur dipisahkan koma (contoh: 12600059278, 12600059230, ...)
+        const defaultKet = cg.invoices.map((i) => i.noFaktur).join(', ');
 
         kwGroups.push({
           id: `KW-G-${cg.namaPelanggan}`,
@@ -310,7 +328,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           namaPelanggan: cg.namaPelanggan,
           invoices: cg.invoices,
           totalNominal: customerGrandTotal,
-          terbilangText: `# ${terbilang(customerGrandTotal)} #`,
+          terbilangText: terbilang(customerGrandTotal),
           untukPembayaran: customKet || defaultKet,
           wajibMaterai: customerGrandTotal > 5_000_000,
           tanggal: tanggalCetak,
@@ -318,12 +336,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       } else if (cg.activeMode === 'Pisah') {
         cg.invoices.forEach((inv) => {
           const kwLockKey = `KW_P_${inv.id}`;
-          // Perbaikan D4: Pada mode Pisah, hanya pakai nomor lama jika faktur INI memang sudah punya noKwitansi
+          const manualKw = customNoKwitansiOverrides[cg.namaPelanggan]?.trim();
           const useExistingForThisInvoice =
             cg.reuseOldNumber && Boolean(inv.noKwitansi);
 
           let noKw: string;
-          if (lockedNumbersMap[kwLockKey]) {
+          if (manualKw && cg.invoices.length === 1) {
+            noKw = manualKw;
+          } else if (lockedNumbersMap[kwLockKey]) {
             noKw = lockedNumbersMap[kwLockKey];
           } else if (useExistingForThisInvoice && inv.noKwitansi) {
             noKw = inv.noKwitansi;
@@ -332,9 +352,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             noKw = formatNomorDokumen(prefix, runningKwCounter++, tanggalCetak);
           }
 
-          const defaultKet = `Pembayaran Faktur No. ${inv.noFaktur} (Tgl ${formatTanggalIndo(
-            inv.tglFaktur
-          )})`;
+          const defaultKet = inv.noFaktur;
 
           kwGroups.push({
             id: `KW-P-${inv.id}`,
@@ -342,9 +360,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             namaPelanggan: cg.namaPelanggan,
             invoices: [inv],
             totalNominal: inv.nominal,
-            terbilangText: `# ${terbilang(inv.nominal)} #`,
+            terbilangText: terbilang(inv.nominal),
             untukPembayaran: customKet
-              ? `${customKet} (Faktur ${inv.noFaktur})`
+              ? `${customKet} (${inv.noFaktur})`
               : defaultKet,
             wajibMaterai: inv.nominal > 5_000_000,
             tanggal: tanggalCetak,
@@ -366,6 +384,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     settings,
     tanggalCetak,
     keteranganOverrides,
+    customNoKwitansiOverrides,
     lockedNumbersMap,
   ]);
 
@@ -585,21 +604,21 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     }
   };
 
-  const handlePrintAndSave = async () => {
+  const handlePrintAndSave = () => {
     if (selectedInvoices.length === 0) {
       onNotify('Pilih minimal 1 faktur untuk dicetak');
       return;
     }
-    const { ok } = await issueAndLockNumbers();
-    if (!ok) {
-      onNotify(
-        'Penyimpanan ke Google Sheets gagal. Periksa koneksi atau gunakan Mode Demo sebelum mencetak.'
-      );
-      return;
-    }
-    setTimeout(() => {
+    // Panggil window.print() secara SINKRON langsung di dalam event klik user
+    // agar browser (Chrome/Edge) tidak memblokir dialog printer karena hilangnya user gesture setelah await fetch
+    try {
+      window.focus();
       window.print();
-    }, 150);
+    } catch (err) {
+      console.error('Gagal membuka dialog printer:', err);
+    }
+    // Kunci nomor Kwitansi & Tanda Terima serta simpan ke Google Sheets di latar belakang tanpa memblokir printer
+    void issueAndLockNumbers();
   };
 
   const handleSaveNumbersOnly = async () => {
@@ -1135,19 +1154,45 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
                         )}
 
-                      {/* Preview Nomor Kwitansi & Terbilang */}
+                      {/* Preview & Edit Langsung Nomor Kwitansi (contoh: KW0880) & Terbilang */}
                       {cg.activeMode !== 'Tidak Wajib' &&
                         previewKwForCustomer.length > 0 && (
-                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="text-slate-500 font-medium">
+                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-slate-600 font-bold shrink-0">
                                 No. Kwitansi:
                               </span>
-                              <span className="font-mono font-bold text-emerald-700">
-                                {previewKwForCustomer
-                                  .map((k) => k.noKwitansi)
-                                  .join(', ')}
-                              </span>
+                              <div className="flex items-center gap-1 flex-1 justify-end">
+                                <input
+                                  type="text"
+                                  value={
+                                    customNoKwitansiOverrides[cg.namaPelanggan] ??
+                                    previewKwForCustomer[0].noKwitansi
+                                  }
+                                  onChange={(e) =>
+                                    setCustomNoKwitansiOverrides((prev) => ({
+                                      ...prev,
+                                      [cg.namaPelanggan]: e.target.value,
+                                    }))
+                                  }
+                                  title="Klik untuk ketik/ubah Nomor Kwitansi secara manual (contoh: KW0880)"
+                                  className="w-36 px-2 py-0.5 text-right font-mono font-bold text-emerald-800 bg-emerald-50/70 border border-emerald-300 rounded focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const kwText = previewKwForCustomer
+                                      .map((k) => k.noKwitansi)
+                                      .join(', ');
+                                    await copyTextSafe(kwText);
+                                    onNotify(`No. Kwitansi disalin: ${kwText}`);
+                                  }}
+                                  className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                                  title="Salin Nomor Kwitansi"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
                             </div>
                             <div className="text-xs text-slate-600 italic leading-snug">
                               {previewKwForCustomer[0].terbilangText}
@@ -1167,7 +1212,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               [cg.namaPelanggan]: e.target.value,
                             }))
                           }
-                          placeholder={`Keterangan (Opsional): Pembayaran Faktur ${cg.invoices
+                          placeholder={`Untuk pembayaran: ${cg.invoices
                             .map((i) => i.noFaktur)
                             .join(', ')}`}
                           className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
@@ -1195,7 +1240,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 }`}
               >
                 <Printer className="w-3.5 h-3.5 text-blue-600" />
-                1. Cetak Epson LX-300+II
+                1. Cetak Epson LX-300+II (9 1/2&quot;)
               </button>
               <button
                 onClick={() => setActiveOutputTab('escp')}
@@ -1221,9 +1266,50 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {activeOutputTab === 'dotmatrix' && (
                 <>
+                  <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setKwitansiDesignMode('FINA')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-all ${
+                        kwitansiDesignMode === 'FINA'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="Desain Kwitansi FINA AnyWhere (No. Faktur & No. Faktur Pjk)"
+                    >
+                      Desain FINA
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKwitansiDesignMode('EXCEL')}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-all ${
+                        kwitansiDesignMode === 'EXCEL'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="Desain Kwitansi Excel Gabungan (KW0880 + Banner Vertikal)"
+                    >
+                      Desain Excel (KW0880)
+                    </button>
+                  </div>
+
+                  {kwitansiDesignMode === 'FINA' && (
+                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showRekeningBcaOnFina}
+                        onChange={(e) =>
+                          setShowRekeningBcaOnFina(e.target.checked)
+                        }
+                        className="rounded border-slate-300 text-blue-600"
+                      />
+                      <span>+ Rek. BCA</span>
+                    </label>
+                  )}
+
                   <button
                     onClick={() => setShowCalibrator(!showCalibrator)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
@@ -1233,17 +1319,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     }`}
                   >
                     <Sliders className="w-3.5 h-3.5" />
-                    Kalibrasi Kertas
+                    Kalibrasi 9 1/2&quot;
                   </button>
                   <button
+                    type="button"
                     onClick={handlePrintAndSave}
-                    disabled={selectedInvoices.length === 0 || isSavingPrint}
+                    disabled={selectedInvoices.length === 0}
                     className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 shadow-xs cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    {isSavingPrint
-                      ? 'Mengunci Nomor...'
-                      : 'Cetak & Kunci Nomor ke Sheets'}
+                    Cetak ke Printer LX-300+II
                   </button>
                 </>
               )}
@@ -1283,7 +1368,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             <div className="bg-slate-900 text-white rounded-xl p-4 space-y-3 no-print">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Kalibrasi Posisi &amp; Kertas Epson LX-300+II
+                  Kalibrasi Posisi &amp; Kertas Continuous Form 9 1/2&quot; (Epson LX-300+II)
                 </span>
                 <div className="flex items-center gap-1.5">
                   {(
@@ -1372,16 +1457,21 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       }
                       className="rounded"
                     />
-                    Tampilkan Logo (Matikan agar jarum LX-300+II cepat)
+                    Tampilkan Logo pada Tanda Terima
                   </label>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 1: DOT-MATRIX BROWSER PRINT PREVIEW */}
-          {activeOutputTab === 'dotmatrix' && (
-            <div className="space-y-6 print-canvas-wrapper">
+          {/* TAB 1: DOT-MATRIX BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
+          <div
+            className={
+              activeOutputTab === 'dotmatrix'
+                ? 'space-y-6 print-canvas-wrapper'
+                : 'hidden print:block print-canvas-wrapper'
+            }
+          >
               {/* Render Tanda Terima Sheets */}
               {tandaTerimaGroups.map((tt) => (
                 <div
@@ -1389,11 +1479,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      6 + settings.printerKalibrasi.offsetAtasMm
+                      5 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
-                      8 + settings.printerKalibrasi.offsetKiriMm
+                      6 + settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
                   className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 font-mono text-black print-sheet-half"
@@ -1521,104 +1611,298 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 </div>
               ))}
 
-              {/* Render Kwitansi Sheets */}
-              {kwitansiGroups.map((kw) => (
-                <div
-                  key={kw.id}
-                  style={{
-                    paddingTop: `${Math.max(
-                      0,
-                      6 + settings.printerKalibrasi.offsetAtasMm
-                    )}mm`,
-                    paddingLeft: `${Math.max(
-                      0,
-                      8 + settings.printerKalibrasi.offsetKiriMm
-                    )}mm`,
-                  }}
-                  className="bg-white rounded-xl border border-slate-300 shadow-xs p-5 font-mono text-black print-sheet-half"
-                >
-                  <div className="flex items-start justify-between border-b-2 border-black pb-1.5 mb-2">
-                    <div className="flex items-center gap-3">
-                      {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
-                        settings.logoBase64 && (
-                          <img
-                            src={settings.logoBase64}
-                            alt="Logo"
-                            className="h-9 w-auto object-contain"
-                          />
-                        )}
-                      <div>
-                        <div className="text-xs font-bold uppercase">
-                          {settings.namaPerusahaan}
+              {/* Render Kwitansi Sheets — DESAIN FINA ANYWHERE (DEFAULT) ATAU DESAIN EXCEL KW0880 */}
+              {kwitansiGroups.map((kw) => {
+                const primaryTglKirim =
+                  kw.invoices[0]?.tglFaktur || kw.tanggal;
+                const daftarNoFakturText = kw.invoices
+                  .map((i) => i.noFaktur)
+                  .join(', ');
+                const daftarNoFakturPajakText = kw.invoices
+                  .map((i) => formatNoFakturPajak(i.noFaktur, i.tglFaktur))
+                  .join(', ');
+
+                if (kwitansiDesignMode === 'FINA') {
+                  return (
+                    <div
+                      key={kw.id}
+                      style={{
+                        paddingTop: `${Math.max(
+                          0,
+                          8 + settings.printerKalibrasi.offsetAtasMm
+                        )}mm`,
+                        paddingLeft: `${Math.max(
+                          0,
+                          10 + settings.printerKalibrasi.offsetKiriMm
+                        )}mm`,
+                      }}
+                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-7 text-black print-sheet-half kwitansi-fina-sheet"
+                    >
+                      <div className="min-h-[115mm] flex flex-col justify-between bg-white text-black">
+                        {/* HEADER ATAS: Kotak PT. DAGSAP ENDURA EATORE di Kiri & KWITANSI di Kanan */}
+                        <div className="flex items-start justify-between gap-6">
+                          {/* Kotak Kiri */}
+                          <div className="w-[335px] border-[1.5px] border-black shrink-0">
+                            <div className="border-b-[1.5px] border-black py-1 px-2 text-center text-[15.5px] tracking-normal kwitansi-fina-sans">
+                              {settings.namaPerusahaan ||
+                                'PT. DAGSAP ENDURA EATORE'}
+                            </div>
+                            <div className="py-1.5 px-2 text-[12.5px] leading-[1.3] kwitansi-fina-sans">
+                              <div>
+                                Jl. Cahaya Raya Kav H-3 Kawasan Industri Sentul
+                              </div>
+                              <div>
+                                Bogor Tel. 021-87920420, Fax 021-87920409
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Header Kanan: KWITANSI + No. Faktur & No. Faktur Pjk */}
+                          <div className="w-[275px] shrink-0 mr-4">
+                            <div className="text-center text-[25px] leading-tight tracking-wide border-b-[1.5px] border-black pb-0.5 kwitansi-fina-sans">
+                              KWITANSI
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 pt-1 text-center text-[12px] leading-snug kwitansi-fina-sans">
+                              <div>
+                                <div className="mb-1">No. Faktur</div>
+                                <div className="text-[12.5px] break-words">
+                                  {daftarNoFakturText}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="mb-1">No. Faktur Pjk</div>
+                                <div className="text-[12.5px] break-words">
+                                  {daftarNoFakturPajakText}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-base font-bold tracking-widest uppercase">
-                          K W I T A N S I
+
+                        {/* ISI TENGAH: Tagihan ke, Terbilang, Tgl kirim */}
+                        <div className="mt-8 space-y-5 pr-4">
+                          {/* Baris 1: Tagihan ke */}
+                          <div className="flex items-baseline">
+                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                              Tagihan ke
+                            </div>
+                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[16px] uppercase kwitansi-fina-sans">
+                              {kw.namaPelanggan}
+                            </div>
+                          </div>
+
+                          {/* Baris 2: Terbilang */}
+                          <div className="flex items-baseline pt-2">
+                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                              Terbilang
+                            </div>
+                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[14.5px] kwitansi-fina-cursive">
+                              {terbilangKalimat(kw.totalNominal)}
+                            </div>
+                          </div>
+
+                          {/* Baris 3: Tgl kirim */}
+                          <div className="flex items-baseline pt-0.5">
+                            <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                              Tgl kirim
+                            </div>
+                            <div className="flex-1 border-b-[1.5px] border-black pb-1 pl-1 text-[15.5px] kwitansi-fina-sans">
+                              {formatTanggalFina(primaryTglKirim)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* BAGIAN TOTAL FAKTUR & TGL */}
+                        <div className="mt-10 pr-4">
+                          <div className="flex items-end justify-between">
+                            {/* Kiri: Total Faktur : | Rp. 137,117,138 */}
+                            <div className="flex items-center">
+                              <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
+                                Total Faktur :
+                              </div>
+                              <div className="w-[245px] border-t-[1.5px] border-b-[1.5px] border-black py-1 px-1.5 text-[16px] kwitansi-fina-sans">
+                                {formatRupiahFina(kw.totalNominal)}
+                              </div>
+                            </div>
+
+                            {/* Kanan: Tgl   8 Des 2026 */}
+                            <div className="w-[175px] border-b-[1.5px] border-black pb-0.5 flex items-baseline justify-between text-[15px] kwitansi-fina-sans mr-14 translate-y-2">
+                              <span>Tgl</span>
+                              <span className="pr-3">
+                                {formatTanggalFina(primaryTglKirim)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {showRekeningBcaOnFina && (
+                            <div className="mt-2 ml-[115px] text-[11.5px] font-semibold kwitansi-fina-sans">
+                              Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
+                              ENDURA EATOR
+                            </div>
+                          )}
+                        </div>
+
+                        {/* FOOTER BAWAH: ASLAM-12/9/2026-4:07:37 PM & Finance Accounting */}
+                        <div className="mt-12 flex items-end justify-between pr-4">
+                          <div className="ml-[55px] text-[12px] kwitansi-fina-sans">
+                            {finaTimestamp}
+                          </div>
+                          <div className="w-[165px] mr-12 border-t-[1.5px] border-black pt-0.5 text-left text-[13.5px] kwitansi-fina-sans">
+                            {settings.penandatanganKwitansi ||
+                              'Finance Accounting'}
+                          </div>
                         </div>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-xs font-bold border border-black px-2.5 py-1 inline-block">
-                        No. Kwitansi: {kw.noKwitansi}
+                  );
+                }
+
+                return (
+                  <div
+                    key={kw.id}
+                    style={{
+                      paddingTop: `${Math.max(
+                        0,
+                        4 + settings.printerKalibrasi.offsetAtasMm
+                      )}mm`,
+                      paddingLeft: `${Math.max(
+                        0,
+                        5 + settings.printerKalibrasi.offsetKiriMm
+                      )}mm`,
+                    }}
+                    className="bg-white rounded-xl border border-slate-300 shadow-xs p-4 text-black print-sheet-half kwitansi-excel-sheet"
+                  >
+                    {/* Bingkai Utama Kwitansi Excel */}
+                    <div className="border-[1.5px] border-black flex min-h-[118mm] bg-white text-black">
+                      {/* Kolom Samping Kiri Vertikal (90 Derajat Bawah ke Atas) */}
+                      <div className="w-[56px] shrink-0 border-r-[1.5px] border-black p-1.5 flex items-stretch justify-center">
+                        <div className="border-[1.5px] border-black w-full flex items-center justify-center py-2 px-0.5">
+                          <div className="kwitansi-vertical-banner text-center leading-tight tracking-tight select-none">
+                            <div className="text-[15px] font-extrabold tracking-wide uppercase">
+                              {settings.namaPerusahaan ||
+                                'PT. DAGSAP ENDURA EATORE'}
+                            </div>
+                            <div className="text-[11px] font-bold">
+                              {settings.alamatBaris1 ||
+                                'Jl. Cahaya Raya Kav H-3'}
+                            </div>
+                            <div className="text-[11px] font-bold">
+                              {settings.alamatBaris2 ||
+                                'Kawasan Industri Sentul Bogor'}
+                            </div>
+                            <div className="text-[11px] font-bold">
+                              {settings.teleponFax ||
+                                'Tel. 021-87920420, Fax. 021-87920409'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Area Isi Kwitansi Kanan */}
+                      <div className="flex-1 flex flex-col justify-between">
+                        {/* Bagian Atas: No. Kwitansi, Telah Terima dari, Terbilang, Untuk pembayaran */}
+                        <div>
+                          {/* Baris 1: No. Kwitansi | KW0880 | Kotak Kanan Atas */}
+                          <div className="flex items-stretch">
+                            <div className="w-[132px] shrink-0 pl-2.5 py-1.5 font-bold text-[13.5px] border-b border-dotted border-black flex items-center">
+                              No. Kwitansi
+                            </div>
+                            <div className="flex-1 px-2 py-1.5 font-bold text-[14.5px] border-b border-dotted border-black flex items-center">
+                              {kw.noKwitansi}
+                            </div>
+                            <div className="w-[215px] shrink-0 border-l-[1.5px] border-b-[1.5px] border-black px-2 py-1 flex items-center justify-center text-[11px] font-bold text-center">
+                              &nbsp;
+                            </div>
+                          </div>
+
+                          {/* Baris 2: Telah Terima dari */}
+                          <div className="flex items-baseline pt-2.5">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                              Telah Terima dari
+                            </div>
+                            <div className="flex-1 px-2 pb-1 font-bold text-[14.5px] border-b border-dotted border-black uppercase">
+                              {kw.namaPelanggan}
+                            </div>
+                          </div>
+
+                          {/* Baris 3: Terbilang */}
+                          <div className="flex items-baseline pt-4">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                              Terbilang
+                            </div>
+                            <div className="flex-1 px-2 pb-1 font-bold italic text-[14.5px] border-b border-dotted border-black">
+                              {kw.terbilangText}
+                            </div>
+                          </div>
+
+                          {/* Baris 4: Untuk pembayaran + baris-baris titik-titik seperti di Excel */}
+                          <div className="flex items-baseline pt-4">
+                            <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
+                              Untuk pembayaran
+                            </div>
+                            <div className="flex-1 px-2 pb-1 font-bold text-[13px] border-b border-dotted border-black leading-snug break-words">
+                              {kw.untukPembayaran}
+                            </div>
+                          </div>
+
+                          {/* Baris titik-titik lanjutan (persis baris 2051-2055 di Excel) + Info Rekening BCA */}
+                          <div className="flex">
+                            <div className="w-[132px] shrink-0" />
+                            <div className="flex-1">
+                              <div className="h-5 border-b border-dotted border-black px-2 flex items-center text-[12px] font-bold">
+                                Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
+                                ENDURA EATOR
+                              </div>
+                              <div className="h-5 border-b border-dotted border-black" />
+                              <div className="h-5 border-b border-dotted border-black" />
+                              {/* Baris Tanggal: titik-titik di tengah + Jakarta, 9-Des-26 di kanan */}
+                              <div className="flex items-end pt-1">
+                                <div className="flex-1 h-5 border-b border-dotted border-black" />
+                                <div className="w-[215px] shrink-0 text-center font-bold text-[13.5px] border-b border-dotted border-black pb-0.5">
+                                  {settings.kotaKwitansi || 'Jakarta'},{' '}
+                                  {formatTanggalKwitansiPendek(kw.tanggal)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Bagian Bawah: Kotak Total Faktur Rp 2,586,503.00 & Tanda Tangan Finance Accounting */}
+                        <div className="mt-4">
+                          <div className="flex items-end">
+                            {/* Kotak Total Faktur */}
+                            <div className="flex-1 border-t-[1.5px] border-r-[1.5px] border-b-[1.5px] border-black flex items-center py-1.5 px-2.5">
+                              <span className="w-[122px] shrink-0 font-bold text-[14px]">
+                                Total Faktur
+                              </span>
+                              <span className="font-bold text-[14px] mr-3">
+                                Rp
+                              </span>
+                              <span className="flex-1 text-right font-bold text-[15px] tabular-nums">
+                                {formatAngkaKwitansiDesimal(kw.totalNominal)}
+                              </span>
+                            </div>
+                            {/* Spacer kanan sejajar kolom tanda tangan */}
+                            <div className="w-[215px] shrink-0" />
+                          </div>
+
+                          {/* Baris Paling Bawah: Finance Accounting */}
+                          <div className="flex items-end pt-6 pb-1">
+                            <div className="flex-1 pl-2.5 text-[11px] font-bold">
+                              Rek. BCA: 566-042-9800 a/n PT. DAGSAP ENDURA EATOR
+                            </div>
+                            <div className="w-[215px] shrink-0 text-center font-bold text-[14px]">
+                              {settings.penandatanganKwitansi ||
+                                'Finance Accounting'}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
-
-                  <div className="space-y-1.5 text-xs mb-3">
-                    <div className="grid grid-cols-12 items-baseline">
-                      <div className="col-span-3 font-bold">
-                        Sudah Terima Dari
-                      </div>
-                      <div className="col-span-9 font-bold text-sm">
-                        : {kw.namaPelanggan}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-12 items-baseline">
-                      <div className="col-span-3 font-bold">Banyaknya Uang</div>
-                      <div className="col-span-9 border border-black px-2 py-1 font-bold italic">
-                        {kw.terbilangText}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-12 items-baseline">
-                      <div className="col-span-3 font-bold">
-                        Untuk Pembayaran
-                      </div>
-                      <div className="col-span-9">: {kw.untukPembayaran}</div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-end justify-between mt-4 pt-2 border-t border-black">
-                    <div>
-                      <div className="border-2 border-black px-3 py-1.5 inline-block">
-                        <span className="text-xs font-bold mr-2">JUMLAH :</span>
-                        <span className="text-sm font-bold">
-                          {formatRupiah(kw.totalNominal)}
-                        </span>
-                      </div>
-                      <div className="text-[10px] mt-1.5">
-                        Konfirmasi Pembayaran: {settings.emailFooterTT}
-                      </div>
-                    </div>
-
-                    <div className="text-center text-xs">
-                      <div>
-                        {settings.kotaKwitansi}, {formatTanggalIndo(kw.tanggal)}
-                      </div>
-                      {kw.wajibMaterai ? (
-                        <div className="my-1.5 mx-auto w-24 h-9 border border-dashed border-black flex items-center justify-center text-[10px] font-bold">
-                          MATERAI Rp 10.000
-                        </div>
-                      ) : (
-                        <div className="my-5" />
-                      )}
-                      <div className="font-bold">
-                        ( {settings.penandatanganKwitansi} )
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
-          )}
 
           {/* TAB 2: RAW ESC/P 80-COLUMN MONOSPACE */}
           {activeOutputTab === 'escp' && (

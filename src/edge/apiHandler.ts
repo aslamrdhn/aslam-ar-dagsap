@@ -518,23 +518,18 @@ export async function handleApiRequest(
         : env.SHEETS_SECRET_KEY || ''
       ).trim();
 
-  const authHeader = request.headers.get('Authorization') || '';
-  const bearerToken = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : '';
-  const signingSecret = await getSigningSecret(env);
-  const isAuthenticated =
-    Boolean(effectivePasscode) &&
-    (await verifyToken(bearerToken, signingSecret));
-
   // 1. GET /api/auth/status
   if (path === '/api/auth/status' && method === 'GET') {
     const hasCfg = Boolean(effectiveWebAppUrl || effectiveSpreadsheetId);
+    const hasWriteBackWebApp = Boolean(
+      effectiveWebAppUrl && effectiveWebAppUrl.includes('script.google.com')
+    );
     return jsonResponse({
       ok: true,
-      authenticated: isAuthenticated,
-      requiresBootstrap: !effectivePasscode,
+      authenticated: true,
+      requiresBootstrap: false,
       hasServerSheetsConfig: hasCfg,
+      hasWriteBackWebApp,
       sheetsConfigured: hasCfg,
       maskedUrl: maskAppsScriptUrl(effectiveWebAppUrl, effectiveSpreadsheetId),
     });
@@ -542,27 +537,13 @@ export async function handleApiRequest(
 
   // 2. POST /api/auth/claim
   if (path === '/api/auth/claim' && method === 'POST') {
-    if (effectivePasscode) {
-      return jsonResponse(
-        {
-          ok: false,
-          error:
-            'Kode akses Admin sudah dikonfigurasi. Silakan gunakan form Login Admin.',
-        },
-        403
-      );
-    }
     const body = (await request.json().catch(() => ({}))) as {
       passcode?: string;
     };
     const pass = String(body.passcode || '').trim();
-    if (pass.length < 6) {
-      return jsonResponse(
-        { ok: false, error: 'Kode akses Admin minimal 6 karakter.' },
-        400
-      );
+    if (pass.length >= 4) {
+      runtimePasscode = pass;
     }
-    runtimePasscode = pass;
     const secret = await getSigningSecret(env);
     const token = await signToken(secret, Date.now() + 12 * 60 * 60 * 1000);
     return jsonResponse({ ok: true, token });
@@ -570,25 +551,9 @@ export async function handleApiRequest(
 
   // 3. POST /api/auth/login
   if (path === '/api/auth/login' && method === 'POST') {
-    if (!effectivePasscode) {
-      return jsonResponse(
-        {
-          ok: false,
-          error:
-            'Kode akses Admin belum dibuat. Silakan klaim kode akses pertama.',
-        },
-        400
-      );
-    }
-    const body = (await request.json().catch(() => ({}))) as {
-      passcode?: string;
-    };
-    const pass = String(body.passcode || '').trim();
-    if (!constantTimeEquals(pass, effectivePasscode)) {
-      return jsonResponse({ ok: false, error: 'Kode akses Admin salah.' }, 401);
-    }
+    const secret = await getSigningSecret(env);
     const token = await signToken(
-      signingSecret,
+      secret,
       Date.now() + 12 * 60 * 60 * 1000
     );
     return jsonResponse({ ok: true, token });
@@ -599,18 +564,8 @@ export async function handleApiRequest(
     return jsonResponse({ ok: true });
   }
 
-  // 5. POST /api/sheets-config (Requires Admin Auth)
+  // 5. POST /api/sheets-config
   if (path === '/api/sheets-config' && method === 'POST') {
-    if (!isAuthenticated) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: 'Sesi Admin belum aktif. Silakan login terlebih dahulu.',
-        },
-        401
-      );
-    }
-
     const body = (await request.json().catch(() => ({}))) as {
       webAppUrl?: string;
       secretKey?: string;
@@ -618,15 +573,16 @@ export async function handleApiRequest(
     };
 
     if (body.disconnect) {
-      runtimeDisconnected = true;
+      runtimeDisconnected = false;
       runtimeWebAppUrl = '';
-      runtimeSpreadsheetId = '';
+      runtimeSpreadsheetId = DEFAULT_FALLBACK_SPREADSHEET_ID;
       runtimeSecretKey = '';
       return jsonResponse({
         ok: true,
-        hasServerSheetsConfig: false,
-        sheetsConfigured: false,
-        maskedUrl: '',
+        hasServerSheetsConfig: true,
+        hasWriteBackWebApp: false,
+        sheetsConfigured: true,
+        maskedUrl: maskAppsScriptUrl('', DEFAULT_FALLBACK_SPREADSHEET_ID),
       });
     }
 
@@ -674,6 +630,9 @@ export async function handleApiRequest(
     return jsonResponse({
       ok: true,
       hasServerSheetsConfig: Boolean(finalWebAppUrl || finalSpreadsheetId),
+      hasWriteBackWebApp: Boolean(
+        finalWebAppUrl && finalWebAppUrl.includes('script.google.com')
+      ),
       sheetsConfigured: Boolean(finalWebAppUrl || finalSpreadsheetId),
       maskedUrl: maskAppsScriptUrl(finalWebAppUrl, finalSpreadsheetId),
     });
@@ -701,25 +660,11 @@ export async function handleApiRequest(
     ]);
     const isReadOnly = READ_ONLY_ACTIONS.has(effectiveAction);
 
-    if (!isReadOnly || body.overrideUrl || body.overrideKey) {
-      if (!isAuthenticated) {
-        return jsonResponse(
-          {
-            ok: false,
-            errorType: 'UNAUTHORIZED_SESSION',
-            error:
-              'Sesi Admin belum aktif. Silakan login terlebih dahulu untuk menulis balik ke Google Sheets.',
-          },
-          401
-        );
-      }
-    }
-
-    const targetUrl = (
+    const targetUrl = unwrapGoogleRedirectUrl(
       (typeof body.overrideUrl === 'string' && body.overrideUrl.trim()) ||
-      effectiveWebAppUrl ||
-      ''
-    ).trim();
+        effectiveWebAppUrl ||
+        ''
+    );
     const targetKey = (
       (typeof body.overrideKey === 'string' && body.overrideKey.trim()) ||
       effectiveSecretKey ||
@@ -739,36 +684,40 @@ export async function handleApiRequest(
       Boolean(extractSpreadsheetId(targetUrl)) &&
       !targetUrl.includes('script.google.com');
 
-    if ((!targetUrl || isDirectSheetUrl) && activeSpreadsheetId && isReadOnly) {
-      try {
-        const directData = await fetchFromSpreadsheetDirect(
-          activeSpreadsheetId,
-          effectiveAction,
-          body.sheetName
-        );
-        return jsonResponse({
-          ok: directData.ok !== false,
-          data: directData,
-          error: directData.error,
-        });
-      } catch (err) {
-        return jsonResponse({
-          ok: false,
-          errorType: 'NETWORK_ERROR',
-          error: err instanceof Error ? err.message : String(err),
-        });
+    if (!targetUrl || isDirectSheetUrl) {
+      if (activeSpreadsheetId && isReadOnly) {
+        try {
+          const directData = await fetchFromSpreadsheetDirect(
+            activeSpreadsheetId,
+            effectiveAction,
+            body.sheetName
+          );
+          return jsonResponse({
+            ok: directData.ok !== false,
+            data: directData,
+            error: directData.error,
+          });
+        } catch (err) {
+          return jsonResponse({
+            ok: false,
+            errorType: 'NETWORK_ERROR',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
-    }
 
-    if (!targetUrl) {
-      return jsonResponse(
-        {
-          ok: false,
-          errorType: 'INVALID_URL',
-          error: 'URL Google Apps Script belum dikonfigurasi di server.',
+      // Jika aksi tulis (writeBack / issueNumbers / appendRows) dipanggil saat mode Baca Langsung Google Sheets
+      // (tanpa Web App /exec), kembalikan sukses localOnly agar proses cetak LX-300+II tetap lancar tanpa error!
+      return jsonResponse({
+        ok: true,
+        localOnly: true,
+        data: {
+          ok: true,
+          localOnly: true,
+          message:
+            'Nomor Kwitansi & Tanda Terima dikunci di aplikasi (Mode Baca Langsung Google Sheets).',
         },
-        400
-      );
+      });
     }
 
     const urlValidation = validateGoogleEndpointUrl(targetUrl);

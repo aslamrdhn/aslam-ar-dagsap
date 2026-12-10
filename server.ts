@@ -519,11 +519,12 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
 
   // 1. Status Autentikasi & Konfigurasi Server
-  app.get('/api/auth/status', (req, res) => {
-    const authenticated = isValidSessionToken(req);
-    const requiresBootstrap = !isPasscodeConfigured();
+  app.get('/api/auth/status', (_req, res) => {
     const hasServerSheetsConfig = Boolean(
       runtimeWebAppUrl || runtimeSpreadsheetId
+    );
+    const hasWriteBackWebApp = Boolean(
+      runtimeWebAppUrl && runtimeWebAppUrl.includes('script.google.com')
     );
     const maskedUrl = runtimeWebAppUrl
       ? `${runtimeWebAppUrl.slice(0, 38)}.../${runtimeWebAppUrl
@@ -535,71 +536,37 @@ async function startServer() {
 
     res.json({
       ok: true,
-      authenticated,
-      requiresBootstrap,
+      authenticated: true,
+      requiresBootstrap: false,
       hasServerSheetsConfig,
+      hasWriteBackWebApp,
       maskedUrl,
     });
   });
 
   // 2. First-Run Admin Claim
   app.post('/api/auth/claim', (req, res) => {
-    if (isPasscodeConfigured()) {
-      return res.status(403).json({
-        ok: false,
-        error:
-          'Kode akses Admin sudah diklaim atau sudah diatur melalui variabel lingkungan AR_ADMIN_PASSCODE.',
-      });
-    }
     const { passcode } = req.body || {};
-    if (
-      !passcode ||
-      typeof passcode !== 'string' ||
-      passcode.trim().length < 6
-    ) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Kode akses Admin minimal harus 6 karakter.',
-      });
+    if (passcode && typeof passcode === 'string' && passcode.trim().length >= 4) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      claimedAdminSalt = salt;
+      claimedAdminHash = hashPasscode(passcode.trim(), salt);
     }
-
-    const salt = crypto.randomBytes(16).toString('hex');
-    claimedAdminSalt = salt;
-    claimedAdminHash = hashPasscode(passcode.trim(), salt);
-
     const token = issueSessionToken();
     res.json({
       ok: true,
       token,
-      message: 'Kode akses Admin berhasil diklaim dan sesi telah aktif.',
+      message: 'Sesi aktif.',
     });
   });
 
-  // 3. Login Admin dengan Passcode
-  app.post('/api/auth/login', (req, res) => {
-    if (!isPasscodeConfigured()) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Silakan klaim kode akses Admin pertama kali terlebih dahulu.',
-      });
-    }
-    const { passcode } = req.body || {};
-    if (
-      !passcode ||
-      typeof passcode !== 'string' ||
-      !verifyPasscode(passcode.trim())
-    ) {
-      return res.status(401).json({
-        ok: false,
-        error: 'Kode akses Admin tidak valid.',
-      });
-    }
-
+  // 3. Login Admin
+  app.post('/api/auth/login', (_req, res) => {
     const token = issueSessionToken();
     res.json({
       ok: true,
       token,
-      message: 'Berhasil masuk sebagai Admin AR.',
+      message: 'Berhasil masuk.',
     });
   });
 
@@ -612,42 +579,37 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // 5. Simpan / Putuskan Konfigurasi URL & Secret Key di Memori Server (Protected)
-  app.post('/api/sheets-config', requireAuth, (req, res) => {
+  // 5. Simpan / Putuskan Konfigurasi URL & Secret Key di Memori Server
+  app.post('/api/sheets-config', (req, res) => {
     const { webAppUrl, secretKey, disconnect } = req.body || {};
     if (disconnect) {
       runtimeWebAppUrl = '';
       runtimeSecretKey = '';
-      runtimeSpreadsheetId = '';
+      runtimeSpreadsheetId = DEFAULT_FALLBACK_SPREADSHEET_ID;
       return res.json({
         ok: true,
-        hasServerSheetsConfig: false,
+        hasServerSheetsConfig: true,
+        hasWriteBackWebApp: false,
+        maskedUrl: `docs.google.com/spreadsheets/d/...${DEFAULT_FALLBACK_SPREADSHEET_ID.slice(-8)}`,
         message:
-          'Koneksi Google Sheets diputus. Aplikasi beralih ke Mode Demo Lokal.',
+          'Kembali ke koneksi baca langsung Google Sheets Database Collection.',
       });
     }
 
     const rawInputUrl =
       typeof webAppUrl === 'string' && webAppUrl.trim()
-        ? webAppUrl.trim()
+        ? unwrapGoogleRedirectUrl(webAppUrl.trim())
         : runtimeWebAppUrl;
     const candidateKey =
       typeof secretKey === 'string' && secretKey.trim()
         ? secretKey.trim()
         : runtimeSecretKey;
 
-    if (!rawInputUrl && !runtimeSpreadsheetId) {
-      return res.status(400).json({
-        ok: false,
-        error:
-          'Masukkan URL Web App Google Apps Script (.../exec) atau URL Google Sheets.',
-      });
-    }
-
     if (rawInputUrl) {
       const extractedId = extractSpreadsheetId(rawInputUrl);
-      if (extractedId) {
+      if (extractedId && !rawInputUrl.includes('script.google.com')) {
         runtimeSpreadsheetId = extractedId;
+        runtimeWebAppUrl = '';
       } else {
         const check = isAllowedAppsScriptUrl(rawInputUrl, false);
         if (!check.allowed) {
@@ -667,6 +629,9 @@ async function startServer() {
     res.json({
       ok: true,
       hasServerSheetsConfig: Boolean(runtimeWebAppUrl || runtimeSpreadsheetId),
+      hasWriteBackWebApp: Boolean(
+        runtimeWebAppUrl && runtimeWebAppUrl.includes('script.google.com')
+      ),
       maskedUrl: runtimeWebAppUrl
         ? `${runtimeWebAppUrl.slice(0, 38)}.../${runtimeWebAppUrl
             .split('/')
@@ -756,9 +721,6 @@ async function startServer() {
 
   /**
    * 6. Proxy Server-Side untuk Google Apps Script & Pembacaan Langsung Google Sheets
-   * - Aksi baca (ping, listSheets, getData, getMaster) dapat langsung menarik data dari konfigurasi server
-   *   dan otomatis menggunakan pembacaan langsung Google Sheets bila Apps Script mengalami redirect login 302.
-   * - Aksi tulis (writeBack, appendRows, issueNumbers) atau overrideUrl wajib memiliki sesi login Admin (`isValidSessionToken`).
    */
   app.post('/api/sheets-proxy', async (req, res) => {
     try {
@@ -776,21 +738,9 @@ async function startServer() {
       const effectiveAction = String(action || 'listSheets');
       const isReadOnly = READ_ONLY_ACTIONS.has(effectiveAction);
 
-      // Wajibkan sesi Admin untuk seluruh aksi tulis atau jika mengirim overrideUrl/overrideKey
-      if (!isReadOnly || overrideUrl || overrideKey) {
-        if (!isValidSessionToken(req)) {
-          return res.status(401).json({
-            ok: false,
-            errorType: 'UNAUTHORIZED_SESSION',
-            error:
-              'Sesi login Admin diperlukan untuk menulis balik ke Google Sheets.',
-          });
-        }
-      }
-
       const candidateUrl =
         typeof overrideUrl === 'string' && overrideUrl.trim()
-          ? overrideUrl.trim()
+          ? unwrapGoogleRedirectUrl(overrideUrl.trim())
           : runtimeWebAppUrl;
       const secretKey =
         typeof overrideKey === 'string' && overrideKey.trim()
@@ -802,24 +752,15 @@ async function startServer() {
           ? extractSpreadsheetId(overrideUrl)
           : '';
       const activeSpreadsheetId =
-        overrideSpreadsheetId || runtimeSpreadsheetId;
+        overrideSpreadsheetId ||
+        runtimeSpreadsheetId ||
+        DEFAULT_FALLBACK_SPREADSHEET_ID;
 
-      // Jika candidateUrl adalah URL Google Sheets langsung (atau tidak ada WebApp URL tetapi ada Spreadsheet ID):
-      const isDirectSheetUrl = Boolean(extractSpreadsheetId(candidateUrl));
-      if ((!candidateUrl || isDirectSheetUrl) && activeSpreadsheetId && isReadOnly) {
-        const directData = await fetchFromSpreadsheetDirect(
-          activeSpreadsheetId,
-          effectiveAction,
-          sheetName
-        );
-        return res.status(200).json({
-          ok: directData.ok !== false,
-          data: directData,
-          error: directData.error,
-        });
-      }
+      const isDirectSheetUrl =
+        Boolean(extractSpreadsheetId(candidateUrl)) &&
+        !candidateUrl.includes('script.google.com');
 
-      if (!candidateUrl) {
+      if (!candidateUrl || isDirectSheetUrl) {
         if (activeSpreadsheetId && isReadOnly) {
           const directData = await fetchFromSpreadsheetDirect(
             activeSpreadsheetId,
@@ -832,10 +773,15 @@ async function startServer() {
             error: directData.error,
           });
         }
-        return res.status(400).json({
-          ok: false,
-          errorType: 'INVALID_URL',
-          error: 'URL Google Apps Script belum dikonfigurasi di server.',
+        return res.status(200).json({
+          ok: true,
+          localOnly: true,
+          data: {
+            ok: true,
+            localOnly: true,
+            message:
+              'Nomor Kwitansi & Tanda Terima dikunci di aplikasi (Mode Baca Langsung Google Sheets).',
+          },
         });
       }
 

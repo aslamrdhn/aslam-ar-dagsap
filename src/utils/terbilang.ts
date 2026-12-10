@@ -171,10 +171,133 @@ export function getInfoHariIni(): { namaHari: string; mingguKe: number; ymd: str
   return { namaHari, mingguKe, ymd: `${y}-${m}-${d}` };
 }
 
-export function formatNomorDokumen(prefix: string, counter: number, dateYmd?: string): string {
+export function formatTanggalKwitansiPendek(tglYmd?: string): string {
+  if (!tglYmd) return '-';
+  const bulanSingkat = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  const parts = tglYmd.split('-').map(Number);
+  if (parts.length !== 3 || isNaN(parts[1])) return tglYmd;
+  const d = parts[2];
+  const m = bulanSingkat[parts[1] - 1] || '';
+  const yy = String(parts[0]).slice(-2);
+  return `${d}-${m}-${yy}`;
+}
+
+export function formatAngkaKwitansiDesimal(nominal: number): string {
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(nominal);
+}
+
+/**
+ * Format Terbilang gaya FINA AnyWhere:
+ * Huruf pertama kapital, kata tengah huruf kecil, dan diakhiri "Rupiah" dengan R kapital.
+ * Contoh: "Seratus tiga puluh tujuh juta seratus tujuh belas ribu seratus tiga puluh delapan Rupiah"
+ */
+export function terbilangKalimat(nilaiInput: number): string {
+  const raw = terbilang(nilaiInput).trim();
+  const tanpaRupiah = raw.replace(/\s*Rupiah$/i, '').trim();
+  if (!tanpaRupiah) return 'Nol Rupiah';
+  const lower = tanpaRupiah.toLowerCase();
+  const kalimat = lower.charAt(0).toUpperCase() + lower.slice(1);
+  return `${kalimat} Rupiah`;
+}
+
+/**
+ * Format Tanggal gaya FINA AnyWhere: "8 Des 2026" (tanpa leading zero pada tanggal)
+ */
+export function formatTanggalFina(tglYmd?: string): string {
+  if (!tglYmd) return '-';
+  const bulanSingkat = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  const parts = tglYmd.split('-').map(Number);
+  if (parts.length !== 3 || isNaN(parts[1])) return tglYmd;
+  const d = parts[2];
+  const m = bulanSingkat[parts[1] - 1] || '';
+  const yyyy = parts[0];
+  return `${d} ${m} ${yyyy}`;
+}
+
+/**
+ * Format Total Faktur gaya FINA AnyWhere: "Rp. 137,117,138" (pemisah ribuan koma)
+ */
+export function formatRupiahFina(nominal: number): string {
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(Math.round(nominal));
+  return `Rp. ${formatted}`;
+}
+
+/**
+ * Format No. Faktur Pajak gaya FINA AnyWhere: "26.12600062834"
+ */
+export function formatNoFakturPajak(noFaktur: string, tglYmd?: string): string {
+  const clean = (noFaktur || '').trim();
+  if (!clean) return '-';
+  if (/^\d{2}\./.test(clean)) return clean;
+  const yy =
+    tglYmd && tglYmd.length >= 4
+      ? tglYmd.slice(2, 4)
+      : String(new Date().getFullYear()).slice(-2);
+  return `${yy}.${clean}`;
+}
+
+/**
+ * Format Timestamp footer kiri bawah gaya FINA AnyWhere: "ASLAM-12/9/2026-4:07:37 PM"
+ */
+export function formatTimestampFina(userPrefix = 'ASLAM', dateObj = new Date()): string {
+  const month = dateObj.getMonth() + 1;
+  const day = dateObj.getDate();
+  const year = dateObj.getFullYear();
+  let hours = dateObj.getHours();
+  const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+  const seconds = String(dateObj.getSeconds()).padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12;
+  if (hours === 0) hours = 12;
+  return `${userPrefix}-${month}/${day}/${year}-${hours}:${minutes}:${seconds} ${ampm}`;
+}
+
+export function formatNomorDokumen(
+  prefix: string,
+  counter: number,
+  dateYmd?: string
+): string {
+  const cleanPrefix = (prefix || 'KW').trim();
+  // Jika prefix adalah "KW" (tanpa garis miring), gunakan format Excel user: KW0880
+  if (!cleanPrefix.includes('/')) {
+    const seq = String(counter).padStart(4, '0');
+    return `${cleanPrefix}${seq}`;
+  }
   const now = dateYmd ? new Date(dateYmd) : new Date();
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const seq = String(counter).padStart(3, '0');
-  return `${prefix}/${yy}/${mm}/${seq}`;
+  return `${cleanPrefix}/${yy}/${mm}/${seq}`;
 }

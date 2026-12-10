@@ -13,13 +13,18 @@ export const DEFAULT_COLLECTORS = [
 
 export const DEFAULT_SETTINGS: AppSettings = {
   namaPerusahaan: 'PT. DAGSAP ENDURA EATORE',
+  alamatBaris1: 'Jl. Cahaya Raya Kav H-3',
+  alamatBaris2: 'Kawasan Industri Sentul Bogor',
+  teleponFax: 'Tel. 021-87920420, Fax. 021-87920409',
+  rekeningBankKwitansi:
+    'BCA 566-042-9800 a/n PT. DAGSAP ENDURA EATOR',
   telahTerimaDari: 'Accounting PT. Dagsap Endura Eatore',
-  emailFooterTT: 'ar-collection@dagsap-endura.co.id',
-  kotaKwitansi: 'Depok',
-  penandatanganKwitansi: 'Accounting / AR',
+  emailFooterTT: 'aslamramadhan08@gmail.com',
+  kotaKwitansi: 'Jakarta',
+  penandatanganKwitansi: 'Finance Accounting',
   daftarKolektor: DEFAULT_COLLECTORS,
-  prefixKwitansi: 'KW/DEE',
-  counterKwitansi: 14,
+  prefixKwitansi: 'KW',
+  counterKwitansi: 879,
   counterTT: 28,
   printerKalibrasi: {
     ukuranKertas: 'PRS_5_5',

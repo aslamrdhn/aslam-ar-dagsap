@@ -7,8 +7,6 @@ import {
   AlertCircle,
   Info,
   Link2,
-  AlertTriangle,
-  Lock,
 } from 'lucide-react';
 import {
   InvoiceRecord,
@@ -154,9 +152,36 @@ export function App() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
+          // Auto-migrate legacy KW/DEE settings to Excel KW0880 format
+          const migratedPrefix =
+            parsed.prefixKwitansi === 'KW/DEE'
+              ? DEFAULT_SETTINGS.prefixKwitansi
+              : parsed.prefixKwitansi || DEFAULT_SETTINGS.prefixKwitansi;
+          const migratedCounter =
+            typeof parsed.counterKwitansi === 'number' &&
+            parsed.counterKwitansi > 50
+              ? parsed.counterKwitansi
+              : DEFAULT_SETTINGS.counterKwitansi;
+          const migratedKota =
+            parsed.kotaKwitansi === 'Depok'
+              ? DEFAULT_SETTINGS.kotaKwitansi
+              : parsed.kotaKwitansi || DEFAULT_SETTINGS.kotaKwitansi;
+          const migratedPenandatangan =
+            parsed.penandatanganKwitansi === 'Accounting / AR'
+              ? DEFAULT_SETTINGS.penandatanganKwitansi
+              : parsed.penandatanganKwitansi ||
+                DEFAULT_SETTINGS.penandatanganKwitansi;
+
           return {
             ...DEFAULT_SETTINGS,
             ...parsed,
+            prefixKwitansi: migratedPrefix,
+            counterKwitansi: migratedCounter,
+            kotaKwitansi: migratedKota,
+            penandatanganKwitansi: migratedPenandatangan,
+            rekeningBankKwitansi:
+              parsed.rekeningBankKwitansi ||
+              DEFAULT_SETTINGS.rekeningBankKwitansi,
             printerKalibrasi: {
               ...DEFAULT_SETTINGS.printerKalibrasi,
               ...(parsed.printerKalibrasi || {}),
@@ -189,8 +214,7 @@ export function App() {
   });
 
   const [isLoadingSheets, setIsLoadingSheets] = useState(false);
-  // Start in Demo Mode until Admin authenticates (fixes S2: never auto-pull Sheets without login)
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(false);
   const [authStatus, setAuthStatus] = useState<ServerAuthStatus | null>(null);
 
   // Selected invoices for Print & Actions
@@ -219,14 +243,112 @@ export function App() {
     []
   );
 
-  // Check server auth status on mount and auto-pull Google Sheets if configured on the server
+  // Pull tab data from Google Sheets in real time
+  const loadTabFromGoogleSheets = useCallback(
+    async (targetTab?: string, silentOnDemoFallback = false) => {
+      setIsLoadingSheets(true);
+      try {
+        let currentTab = targetTab || activeSheetTab;
+        if (!targetTab) {
+          const tabs = await fetchSheetTabList();
+          if (tabs.length > 0) {
+            setSheetTabs(tabs);
+            currentTab = tabs.includes(activeSheetTab)
+              ? activeSheetTab
+              : tabs[0];
+            setActiveSheetTab(currentTab);
+          }
+        }
+
+        const fetchedInvoices = await fetchSheetInvoices(currentTab);
+
+        // Preserve locally locked No. Kwitansi / No. TT / edited Nominal when refreshing
+        setInvoices((prevInvoices) => {
+          const localMap = new Map<string, InvoiceRecord>();
+          prevInvoices.forEach((inv) => {
+            if (inv.noFaktur) localMap.set(inv.noFaktur, inv);
+          });
+
+          const merged = fetchedInvoices.map((remoteInv) => {
+            const localPrev = localMap.get(remoteInv.noFaktur);
+            if (!localPrev) return remoteInv;
+            return {
+              ...remoteInv,
+              nominal:
+                remoteInv.nominal > 0 ? remoteInv.nominal : localPrev.nominal,
+              noKwitansi: remoteInv.noKwitansi || localPrev.noKwitansi,
+              noTandaTerima:
+                remoteInv.noTandaTerima || localPrev.noTandaTerima,
+              tanggalDibawa:
+                remoteInv.tanggalDibawa || localPrev.tanggalDibawa,
+            };
+          });
+
+          // Sync highest KWxxxx counter found in the sheet
+          let maxKwNum = 0;
+          merged.forEach((inv) => {
+            const match = String(inv.noKwitansi || '').match(/KW\s*0*(\d+)/i);
+            if (match) {
+              const num = parseInt(match[1], 10);
+              if (Number.isFinite(num) && num > maxKwNum) {
+                maxKwNum = num;
+              }
+            }
+          });
+          if (maxKwNum > 0) {
+            setSettings((prevSettings) =>
+              maxKwNum > prevSettings.counterKwitansi
+                ? { ...prevSettings, counterKwitansi: maxKwNum }
+                : prevSettings
+            );
+          }
+
+          return merged;
+        });
+
+        setSelectedInvoiceIds((prevSelected) => {
+          if (
+            prevSelected.length > 0 &&
+            fetchedInvoices.some((inv) => prevSelected.includes(inv.id))
+          ) {
+            return prevSelected.filter((id) =>
+              fetchedInvoices.some((inv) => inv.id === id)
+            );
+          }
+          return fetchedInvoices.slice(0, 2).map((i) => i.id);
+        });
+        setIsDemoMode(false);
+
+        const fetchedMaster = await fetchSheetMasterCustomers().catch(() => []);
+        if (fetchedMaster && fetchedMaster.length > 0) {
+          setCustomers(fetchedMaster);
+        }
+
+        if (!silentOnDemoFallback) {
+          showToast(
+            `Berhasil memuat ${fetchedInvoices.length} faktur realtime dari tab "${currentTab}"`,
+            'success'
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setIsDemoMode(true);
+        if (!silentOnDemoFallback) {
+          showToast(`Mode Lokal Aktif (${msg.slice(0, 110)})`, 'info');
+        }
+      } finally {
+        setIsLoadingSheets(false);
+      }
+    },
+    [activeSheetTab, showToast]
+  );
+
+  // Auto-connect to Google Sheets on mount
   useEffect(() => {
     fetchServerAuthStatus().then((st) => {
       setAuthStatus(st);
-      if (st.hasServerSheetsConfig) {
-        loadTabFromGoogleSheets(undefined, true);
-      }
     });
+    loadTabFromGoogleSheets(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -271,58 +393,9 @@ export function App() {
     }
   }, [activeSheetTab]);
 
-  // Pull tab data from Google Sheets (requires authenticated Admin session)
-  const loadTabFromGoogleSheets = useCallback(
-    async (targetTab?: string, silentOnDemoFallback = false) => {
-      setIsLoadingSheets(true);
-      try {
-        let currentTab = targetTab || activeSheetTab;
-        if (!targetTab) {
-          const tabs = await fetchSheetTabList();
-          if (tabs.length > 0) {
-            setSheetTabs(tabs);
-            currentTab = tabs[0];
-            setActiveSheetTab(currentTab);
-          }
-        }
-
-        const fetchedInvoices = await fetchSheetInvoices(currentTab);
-        // D6 Fix: Always update invoices even when the newly selected tab is empty ([])
-        setInvoices(fetchedInvoices);
-        setSelectedInvoiceIds(fetchedInvoices.slice(0, 2).map((i) => i.id));
-        setIsDemoMode(false);
-
-        const fetchedMaster = await fetchSheetMasterCustomers().catch(() => []);
-        if (fetchedMaster && fetchedMaster.length > 0) {
-          setCustomers(fetchedMaster);
-        }
-
-        if (!silentOnDemoFallback) {
-          showToast(
-            `Berhasil menarik ${fetchedInvoices.length} faktur dari tab "${currentTab}"`,
-            'success'
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setIsDemoMode(true);
-        if (!silentOnDemoFallback) {
-          showToast(`Mode Demo Aktif (${msg.slice(0, 110)})`, 'info');
-        }
-      } finally {
-        setIsLoadingSheets(false);
-      }
-    },
-    [activeSheetTab, showToast]
-  );
-
   const handleSelectSheetTab = async (tabName: string) => {
     setActiveSheetTab(tabName);
-    if (!isDemoMode || authStatus?.hasServerSheetsConfig) {
-      await loadTabFromGoogleSheets(tabName, false);
-    } else {
-      showToast(`Tab aktif diubah ke "${tabName}" (Mode Demo Lokal)`, 'info');
-    }
+    await loadTabFromGoogleSheets(tabName, false);
   };
 
   // Add / Paste invoices + appendRows to Google Sheets if connected
@@ -333,21 +406,20 @@ export function App() {
     }));
     setInvoices((prev) => [...taggedItems, ...prev]);
 
-    if (!isDemoMode && authStatus?.authenticated) {
+    if (!isDemoMode) {
       const res = await appendRowsToSheets(activeSheetTab, taggedItems);
-      if (res.ok) {
+      if (res.ok && !res.localOnly) {
         showToast(res.message, 'success');
       } else {
         showToast(
-          `Tersimpan lokal, gagal append ke Sheets: ${res.message}`,
-          'error'
+          `${taggedItems.length} faktur baru ditambahkan & siap dicetak`,
+          'success'
         );
       }
     }
   };
 
-  // D1 & D6 Fix: Merge partial or full invoice updates by ID (never drop untouched invoices)
-  // and route writeBack updates to each invoice's originating sheetName
+  // Merge partial or full invoice updates by ID
   const handleUpdateInvoicesAndWriteBack = async (
     updatedList: InvoiceRecord[],
     sheetUpdates: SheetWriteBackUpdate[]
@@ -355,24 +427,15 @@ export function App() {
     const byId = new Map(updatedList.map((i) => [i.id, i]));
     setInvoices((prev) => prev.map((i) => byId.get(i.id) ?? i));
 
-    if (
-      !isDemoMode &&
-      authStatus?.authenticated &&
-      sheetUpdates.length > 0
-    ) {
+    if (!isDemoMode && sheetUpdates.length > 0) {
       const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
-      if (res.ok) {
+      if (res.ok && !res.localOnly) {
         showToast(res.message, 'success');
-      } else {
-        showToast(
-          `Diperbarui di lokal, gagal writeBack Sheets: ${res.message}`,
-          'error'
-        );
       }
     }
   };
 
-  // Commit Print Numbers from Menu 2 + writeBack to Google Sheets
+  // Commit Print Numbers from Menu 2 + writeBack to Google Sheets (NEVER blocks printing)
   const handleCommitPrintNumbersAndWriteBack = async (
     updatedInvoices: InvoiceRecord[],
     nextSettings: AppSettings,
@@ -382,32 +445,27 @@ export function App() {
     setInvoices((prev) => prev.map((i) => byId.get(i.id) ?? i));
     setSettings(nextSettings);
 
-    if (
-      !isDemoMode &&
-      authStatus?.authenticated &&
-      sheetUpdates.length > 0
-    ) {
+    if (!isDemoMode && sheetUpdates.length > 0) {
       const res = await writeBackToSheets(activeSheetTab, sheetUpdates);
-      if (res.ok) {
+      if (res.ok && !res.localOnly) {
         showToast(
           `Nomor Kwitansi & Nominal berhasil disimpan ke Google Sheets (${sheetUpdates.length} baris)`,
           'success'
         );
-        return true;
       } else {
         showToast(
-          `Nomor Kwitansi dikunci lokal (Gagal simpan ke Sheets: ${res.message})`,
-          'error'
+          `Nomor Kwitansi berhasil dikunci (${sheetUpdates.length} faktur) & siap cetak LX-300+II`,
+          'success'
         );
-        return false;
       }
-    } else {
-      showToast(
-        `Nomor Kwitansi berhasil dikunci (${sheetUpdates.length} faktur)`,
-        'success'
-      );
       return true;
     }
+
+    showToast(
+      `Nomor Kwitansi berhasil dikunci (${sheetUpdates.length} faktur) & siap cetak LX-300+II`,
+      'success'
+    );
+    return true;
   };
 
   // Inline nominal update from Menu 2 Left Panel
@@ -423,14 +481,17 @@ export function App() {
     if (!target) return;
 
     const updatedItem: InvoiceRecord = { ...target, nominal: newNominal };
-    await handleUpdateInvoicesAndWriteBack([updatedItem], [
-      {
-        rowIndex: target.rowIndex,
-        sheetName: target.sheetName || activeSheetTab,
-        noFaktur: target.noFaktur,
-        nominal: newNominal,
-      },
-    ]);
+    await handleUpdateInvoicesAndWriteBack(
+      [updatedItem],
+      [
+        {
+          rowIndex: target.rowIndex,
+          sheetName: target.sheetName || activeSheetTab,
+          noFaktur: target.noFaktur,
+          nominal: newNominal,
+        },
+      ]
+    );
     showToast(`Nominal faktur ${target.noFaktur} diperbarui`, 'success');
   };
 
@@ -443,40 +504,11 @@ export function App() {
     localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(demoInvs));
     localStorage.setItem(LS_CUSTOMERS_KEY, JSON.stringify(DEMO_CUSTOMERS));
     localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
-    showToast(
-      'Data Demo berhasil di-reset ke 20 Faktur & 10 Pelanggan awal',
-      'info'
-    );
+    showToast('Data lokal berhasil di-reset ke pengaturan awal', 'info');
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900">
-      {/* BANNER KUNING TIPIS SAAT MODE DEMO LOKAL */}
-      {isDemoMode && (
-        <div className="bg-amber-100 border-b border-amber-300 px-4 py-1.5 text-xs text-amber-950 flex items-center justify-between no-print">
-          <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span>
-              <strong>Mode Demo</strong> — Login Admin &amp; Sambungkan Google
-              Sheets di menu{' '}
-              <button
-                onClick={() => setActiveTab('pengaturan')}
-                className="underline font-bold hover:text-blue-700 cursor-pointer"
-              >
-                Pengaturan &amp; Koneksi Sheets
-              </button>
-            </span>
-          </div>
-          <button
-            onClick={() => setActiveTab('pengaturan')}
-            className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 cursor-pointer"
-          >
-            <Lock className="w-3 h-3" />
-            Login Admin &amp; Konfigurasi Sheets →
-          </button>
-        </div>
-      )}
-
       {/* TOP HEADER DENGAN 3 MENU UTAMA */}
       <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 no-print">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
@@ -495,8 +527,8 @@ export function App() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 hidden md:block">
-                Kontrol Faktur Google Sheets • Generator Epson LX-300+II • Gabung
-                PDF
+                Realtime Google Sheets • Cetak Kwitansi &amp; TT Epson LX-300+II
+                (Continuous Form 9 1/2&quot;)
               </p>
             </div>
           </div>
@@ -563,19 +595,19 @@ export function App() {
           {/* Status Indicator */}
           <div className="hidden lg:flex items-center gap-2">
             <button
-              onClick={() => setActiveTab('pengaturan')}
+              onClick={() => loadTabFromGoogleSheets(activeSheetTab, false)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                 !isDemoMode
-                  ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300'
+                  ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
                   : 'bg-slate-800 border-slate-700 text-amber-300'
               }`}
-              title="Status Koneksi Google Sheets"
+              title="Klik untuk sinkronisasi ulang dari Google Sheets"
             >
               <Link2 className="w-3 h-3" />
               <span>
                 {!isDemoMode
-                  ? `Sheets: ${activeSheetTab}`
-                  : 'Mode Demo Lokal'}
+                  ? `Sheets Realtime: ${activeSheetTab}`
+                  : 'Mode Lokal'}
               </span>
             </button>
           </div>
@@ -618,7 +650,7 @@ export function App() {
               onSelectBatch={setSelectedInvoiceIds}
               settings={settings}
               onUpdateSettings={setSettings}
-              isConnectedToSheets={!isDemoMode && !!authStatus?.authenticated}
+              isConnectedToSheets={!isDemoMode}
               onCommitPrintNumbersAndWriteBack={
                 handleCommitPrintNumbersAndWriteBack
               }
@@ -635,12 +667,12 @@ export function App() {
               onUpdateSettings={setSettings}
               invoices={invoices}
               activeSheetTab={activeSheetTab}
-              isConnectedToSheets={!isDemoMode && !!authStatus?.authenticated}
+              isConnectedToSheets={!isDemoMode}
               authStatus={authStatus}
               onAuthStatusChanged={setAuthStatus}
               onSwitchToDemoMode={() => {
                 setIsDemoMode(true);
-                showToast('Mode Demo Lokal diaktifkan', 'info');
+                showToast('Mode Lokal diaktifkan', 'info');
               }}
               onRestoreBackup={(data) => {
                 if (

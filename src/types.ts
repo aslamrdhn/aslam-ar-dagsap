@@ -99,6 +99,10 @@ export interface InvoiceRecord {
 
 export interface AppSettings {
   namaPerusahaan: string;
+  alamatBaris1: string;
+  alamatBaris2: string;
+  teleponFax: string;
+  rekeningBankKwitansi: string;
   telahTerimaDari: string;
   emailFooterTT: string;
   kotaKwitansi: string;
