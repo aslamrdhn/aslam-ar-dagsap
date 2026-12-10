@@ -1459,17 +1459,17 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 </div>
                 <div>
                   <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
-                    <span>Jarak Sobekan Tengah (mm)</span>
+                    <span>Tinggi 1/2 Halaman (mm)</span>
                     <span className="font-mono font-semibold text-[#FFFFFF]">
-                      {settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114} mm
+                      {settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139} mm
                     </span>
                   </label>
                   <input
                     type="range"
-                    min={95}
-                    max={135}
+                    min={120}
+                    max={150}
                     value={
-                      settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114
+                      settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139
                     }
                     onChange={(e) =>
                       updateCalibration({
@@ -1505,7 +1505,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             style={
               {
                 '--half-sheet-h': `${
-                  settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 114
+                  settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139
                 }mm`,
               } as React.CSSProperties
             }
@@ -1522,14 +1522,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      2 + settings.printerKalibrasi.offsetAtasMm
+                      6 + settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
                       8 + settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-3 text-black print-sheet-half tanda-terima-sheet"
+                  className="bg-white rounded-xl border border-slate-300 shadow-xs px-7 py-4 text-black print-sheet-half tanda-terima-sheet"
                 >
                   <div className="bg-white text-black font-normal">
                     {/* HEADER TANDA TERIMA */}
@@ -1690,14 +1690,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       style={{
                         paddingTop: `${Math.max(
                           0,
-                          2 + settings.printerKalibrasi.offsetAtasMm
+                          6 + settings.printerKalibrasi.offsetAtasMm
                         )}mm`,
                         paddingLeft: `${Math.max(
                           0,
                           10 + settings.printerKalibrasi.offsetKiriMm
                         )}mm`,
                       }}
-                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-3 text-black print-sheet-half kwitansi-fina-sheet"
+                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-4 text-black print-sheet-half kwitansi-fina-sheet"
                     >
                       <div className="bg-white text-black">
                         {/* HEADER ATAS: Kotak PT. DAGSAP ENDURA EATORE di Kiri & KWITANSI di Kanan */}
@@ -1830,7 +1830,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        2 + settings.printerKalibrasi.offsetAtasMm
+                        5 + settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,

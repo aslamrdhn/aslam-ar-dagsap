@@ -185,6 +185,11 @@ export function App() {
             printerKalibrasi: {
               ...DEFAULT_SETTINGS.printerKalibrasi,
               ...(parsed.printerKalibrasi || {}),
+              tinggiSetengahHalamanMm:
+                !parsed.printerKalibrasi?.tinggiSetengahHalamanMm ||
+                parsed.printerKalibrasi?.tinggiSetengahHalamanMm === 114
+                  ? 139
+                  : parsed.printerKalibrasi.tinggiSetengahHalamanMm,
             },
           };
         }

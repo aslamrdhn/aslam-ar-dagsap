@@ -125,13 +125,13 @@
     margin-block: 0 !important;
   }
 
-  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar, kalibrasi presisi sobekan tengah 114mm) */
+  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar: Atas 5.5" / 139mm & Bawah 5.5" / 139mm) */
   .print-sheet-half {
     box-sizing: border-box !important;
-    width: 215mm !important;
-    max-width: 215mm !important;
-    height: var(--half-sheet-h, 114mm) !important;
-    max-height: var(--half-sheet-h, 114mm) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: var(--half-sheet-h, 139mm) !important;
+    max-height: var(--half-sheet-h, 139mm) !important;
     overflow: hidden !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -141,8 +141,8 @@
     page-break-inside: avoid !important;
     break-after: auto !important;
     page-break-after: auto !important;
-    padding-right: 6mm !important;
-    padding-bottom: 1mm !important;
+    padding-right: 8mm !important;
+    padding-bottom: 2mm !important;
     margin: 0 !important;
   }
 
