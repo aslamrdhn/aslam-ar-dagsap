@@ -1,23 +1,6 @@
 import { CustomerMaster, InvoiceRecord, StatusFaktur, TipeKegiatan } from '../types';
 import { getInfoHariIni, parseTopHari } from '../utils/terbilang';
 
-/**
- * Token sesi Admin disimpan HANYA di memori JS (tidak pernah di localStorage / sessionStorage)
- */
-let memorySessionToken = '';
-
-export function getAuthToken(): string {
-  return memorySessionToken;
-}
-
-export function setAuthToken(token: string): void {
-  memorySessionToken = token;
-}
-
-export function clearAuthToken(): void {
-  memorySessionToken = '';
-}
-
 export interface ServerAuthStatus {
   ok: boolean;
   authenticated: boolean;
@@ -572,13 +555,9 @@ export function normalizeSheetRowToCustomer(
 // ==================== API AUTH & SERVER PROXY CALLS ====================
 
 function getAuthHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
+  return {
     'Content-Type': 'application/json',
   };
-  if (memorySessionToken) {
-    headers['Authorization'] = `Bearer ${memorySessionToken}`;
-  }
-  return headers;
 }
 
 export async function fetchServerAuthStatus(): Promise<ServerAuthStatus> {
@@ -591,7 +570,7 @@ export async function fetchServerAuthStatus(): Promise<ServerAuthStatus> {
       return {
         ok: false,
         authenticated: false,
-        requiresBootstrap: true,
+        requiresBootstrap: false,
         hasServerSheetsConfig: false,
         maskedUrl: '',
       };
@@ -601,67 +580,10 @@ export async function fetchServerAuthStatus(): Promise<ServerAuthStatus> {
     return {
       ok: false,
       authenticated: false,
-      requiresBootstrap: true,
+      requiresBootstrap: false,
       hasServerSheetsConfig: false,
       maskedUrl: '',
     };
-  }
-}
-
-export async function claimInitialAdminPasscode(
-  passcode: string
-): Promise<{ ok: boolean; message: string }> {
-  try {
-    const res = await fetch('/api/auth/claim', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode }),
-    });
-    const json = await res.json();
-    if (res.ok && json.ok && json.token) {
-      setAuthToken(json.token);
-      return { ok: true, message: json.message || 'Kode akses berhasil diklaim.' };
-    }
-    return { ok: false, message: json.error || 'Gagal mengklaim kode akses.' };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Gagal menghubungi server.',
-    };
-  }
-}
-
-export async function loginAdminPasscode(
-  passcode: string
-): Promise<{ ok: boolean; message: string }> {
-  try {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passcode }),
-    });
-    const json = await res.json();
-    if (res.ok && json.ok && json.token) {
-      setAuthToken(json.token);
-      return { ok: true, message: json.message || 'Login berhasil.' };
-    }
-    return { ok: false, message: json.error || 'Kode akses salah.' };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Gagal menghubungi server.',
-    };
-  }
-}
-
-export async function logoutAdminSession(): Promise<void> {
-  try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-  } finally {
-    clearAuthToken();
   }
 }
 

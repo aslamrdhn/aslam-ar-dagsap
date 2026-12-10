@@ -3,7 +3,8 @@
  * Menangani satuan hingga triliunan, kasus khusus 11 (Sebelas), 100 (Seratus), 1000 (Seribu), tanpa spasi ganda.
  */
 export function terbilang(nilaiInput: number): string {
-  const angka = Math.floor(Math.abs(nilaiInput));
+  const safeVal = Number.isFinite(nilaiInput) ? nilaiInput : 0;
+  const angka = Math.floor(Math.abs(safeVal));
   if (angka === 0) return 'Nol Rupiah';
 
   const satuan = [
@@ -74,19 +75,12 @@ export function terbilang(nilaiInput: number): string {
 }
 
 export function formatRupiah(nominal: number, denganRp = true): string {
+  const safeVal = Number.isFinite(nominal) ? nominal : 0;
   const formatted = new Intl.NumberFormat('id-ID', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  }).format(Math.round(nominal));
+  }).format(Math.round(safeVal));
   return denganRp ? `Rp ${formatted}` : formatted;
-}
-
-export function formatRupiahDesimal(nominal: number): string {
-  const formatted = new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(nominal);
-  return `Rp ${formatted}`;
 }
 
 export function parseTopHari(syarat: string): number {
@@ -146,17 +140,6 @@ export function formatTanggalIndo(tglYmd?: string): string {
   const parts = tglYmd.split('-');
   if (parts.length !== 3) return tglYmd;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
-export function formatTanggalLengkapIndo(tglYmd?: string): string {
-  if (!tglYmd) return '-';
-  const bulan = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
-  const parts = tglYmd.split('-').map(Number);
-  if (parts.length !== 3 || isNaN(parts[1])) return tglYmd;
-  return `${parts[2]} ${bulan[parts[1] - 1] || ''} ${parts[0]}`;
 }
 
 export function getInfoHariIni(): { namaHari: string; mingguKe: number; ymd: string } {

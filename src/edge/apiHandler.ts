@@ -454,30 +454,6 @@ async function signToken(secret: string, expMs: number): Promise<string> {
   return `${payload}.${sigHex}`;
 }
 
-async function verifyToken(token: string, secret: string): Promise<boolean> {
-  if (!token) return false;
-  const parts = token.split('.');
-  if (parts.length !== 3 || parts[0] !== 'admin') return false;
-  const expMs = Number(parts[1]);
-  if (!Number.isFinite(expMs) || Date.now() > expMs) return false;
-  const expected = await signToken(secret, expMs);
-  if (expected.length !== token.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < expected.length; i++) {
-    mismatch |= expected.charCodeAt(i) ^ token.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
-function constantTimeEquals(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
 export async function handleApiRequest(
   request: Request,
   env: ApiEnv
@@ -485,12 +461,6 @@ export async function handleApiRequest(
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
-
-  const effectivePasscode = (
-    runtimePasscode ||
-    env.AR_ADMIN_PASSCODE ||
-    ''
-  ).trim();
 
   // PENTING: Nilai yang baru disimpan Admin di UI (runtimeWebAppUrl / runtimeSecretKey)
   // WAJIB mengalahkan variabel lingkungan lama (env.SHEETS_WEBAPP_URL) yang mungkin sudah diarsipkan!

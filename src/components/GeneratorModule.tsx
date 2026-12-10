@@ -875,18 +875,18 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+    <div className="space-y-5 pb-20 md:pb-4">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT PANEL: Pengaturan Cetak & Kwitansi per Pelanggan */}
         <div className="xl:col-span-4 space-y-3 no-print">
-          <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-4">
-            <div className="flex items-center justify-between mb-3">
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#1D1D1F]/[0.14] overflow-hidden shadow-[0_2px_14px_rgba(29,29,31,0.03)]">
+            {/* Dark #1D1D1F Panel Header */}
+            <div className="bg-[#1D1D1F] text-[#FFFFFF] px-5 py-4 flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Pengaturan Cetak &amp; Kwitansi ({selectedInvoices.length}{' '}
-                  Faktur)
+                <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-[#FFFFFF]">
+                  Pengaturan Cetak ({selectedInvoices.length} Faktur)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-[12px] text-[#F5F5F7]/70 mt-0.5">
                   Pilih opsi Kwitansi, Tanda Terima, atau edit nominal Rp 0
                 </p>
               </div>
@@ -898,385 +898,396 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   setTanggalCetak(e.target.value);
                   setLockedNumbersMap({});
                 }}
-                className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50"
+                className="px-3 min-h-[36px] rounded-xl text-xs font-mono border border-[#FFFFFF]/15 bg-[#FFFFFF]/10 focus:bg-[#FFFFFF] focus:text-[#1D1D1F] focus:border-[#0066CC] focus:outline-none text-[#FFFFFF]"
                 title="Tanggal Cetak Dokumen"
               />
             </div>
 
-            {customerGroups.length === 0 ? (
-              <div className="py-6 text-center bg-slate-50 rounded-lg border border-dashed border-slate-200 p-4">
-                <p className="text-xs font-semibold text-slate-700 mb-1">
-                  Belum ada faktur yang dicentang
-                </p>
-                <p className="text-xs text-slate-500 mb-3">
-                  Centang faktur di tab Data Faktur atau klik tombol contoh di
-                  bawah:
-                </p>
-                <button
-                  onClick={() =>
-                    onSelectBatch(
-                      invoices
-                        .filter((i) => i.status !== 'Selesai / Arsip')
-                        .slice(0, 4)
-                        .map((i) => i.id)
-                    )
-                  }
-                  className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 cursor-pointer"
-                >
-                  Muat 4 Faktur Contoh
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3 max-h-[68vh] overflow-y-auto pr-1">
-                {customerGroups.map((cg) => {
-                  const totalGroup = cg.invoices.reduce(
-                    (s, i) => s + i.nominal,
-                    0
-                  );
-                  const previewKwForCustomer = kwitansiGroups.filter(
-                    (k) => k.namaPelanggan === cg.namaPelanggan
-                  );
+            <div className="p-5">
+              {customerGroups.length === 0 ? (
+                <div className="py-8 text-center bg-[#F5F5F7] rounded-2xl border border-dashed border-[#1D1D1F]/[0.16] p-5">
+                  <p className="text-[13px] font-semibold text-[#1D1D1F] mb-1">
+                    Belum ada faktur yang dipilih
+                  </p>
+                  <p className="text-xs text-[#1D1D1F]/65 mb-4">
+                    Centang faktur di tab Data Faktur atau muat contoh faktur di
+                    bawah:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectBatch(
+                        invoices
+                          .filter((i) => i.status !== 'Selesai / Arsip')
+                          .slice(0, 4)
+                          .map((i) => i.id)
+                      )
+                    }
+                    className="px-4 py-2 bg-[#1D1D1F] text-[#FFFFFF] rounded-full text-xs font-medium hover:bg-[#1D1D1F]/90 cursor-pointer transition-all"
+                  >
+                    Muat 4 Faktur Contoh
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3.5 max-h-[68vh] overflow-y-auto pr-1">
+                  {customerGroups.map((cg) => {
+                    const totalGroup = cg.invoices.reduce(
+                      (s, i) => s + i.nominal,
+                      0
+                    );
+                    const previewKwForCustomer = kwitansiGroups.filter(
+                      (k) => k.namaPelanggan === cg.namaPelanggan
+                    );
 
-                  return (
-                    <div
-                      key={cg.namaPelanggan}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold text-slate-900">
-                            {cg.namaPelanggan}
+                    return (
+                      <div
+                        key={cg.namaPelanggan}
+                        className="p-4 rounded-2xl border border-[#1D1D1F]/[0.12] bg-[#F5F5F7] space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-[13px] font-semibold text-[#1D1D1F] tracking-[-0.01em]">
+                              {cg.namaPelanggan}
+                            </div>
+                            <div className="text-xs text-[#1D1D1F]/65 font-mono tabular-nums mt-0.5">
+                              {cg.invoices.length} Faktur · Total:{' '}
+                              <span className="font-semibold text-[#1D1D1F]">
+                                {formatRupiah(totalGroup)}
+                              </span>
+                            </div>
                           </div>
-                          <div className="text-xs text-slate-500 font-mono">
-                            {cg.invoices.length} Faktur • Total:{' '}
-                            <span className="font-bold text-slate-800">
-                              {formatRupiah(totalGroup)}
-                            </span>
-                          </div>
+                          {totalGroup > 5_000_000 &&
+                            cg.activeMode !== 'Tidak Wajib' && (
+                              <span className="px-2.5 py-1 rounded-full bg-[#1D1D1F] text-[#FFFFFF] text-[10px] font-semibold tracking-tight shrink-0">
+                                Materai 10.000
+                              </span>
+                            )}
                         </div>
-                        {totalGroup > 5_000_000 &&
-                          cg.activeMode !== 'Tidak Wajib' && (
-                            <span className="px-2 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded text-[10px] font-bold">
-                              WAJIB MATERAI Rp 10.000
-                            </span>
-                          )}
-                      </div>
 
-                      {/* Daftar Faktur dengan Edit Nominal Cepat */}
-                      <div className="bg-white rounded-lg border border-slate-200/80 divide-y divide-slate-100">
-                        {cg.invoices.map((inv) => {
-                          const isZero = !inv.nominal || inv.nominal === 0;
-                          const isEditing = editingNominalId === inv.id;
-                          return (
-                            <div
-                              key={inv.id}
-                              className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="font-mono text-slate-700 truncate">
-                                <span className="font-bold text-slate-900">
-                                  {inv.noFaktur}
-                                </span>
-                                {inv.noKwitansi && (
-                                  <span className="ml-1.5 text-[11px] text-emerald-700 font-semibold">
-                                    ({inv.noKwitansi})
+                        {/* Daftar Faktur dengan Edit Nominal Cepat */}
+                        <div className="bg-[#FFFFFF] rounded-xl border border-[#1D1D1F]/[0.1] divide-y divide-[#1D1D1F]/[0.06] overflow-hidden">
+                          {cg.invoices.map((inv) => {
+                            const isZero = !inv.nominal || inv.nominal === 0;
+                            const isEditing = editingNominalId === inv.id;
+                            return (
+                              <div
+                                key={inv.id}
+                                className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="font-mono text-[#1D1D1F]/65 truncate">
+                                  <span className="font-semibold text-[#1D1D1F]">
+                                    {inv.noFaktur}
                                   </span>
-                                )}
-                              </div>
-                              <div>
-                                {isEditing ? (
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="text"
-                                      aria-label={`Ubah nominal faktur ${inv.noFaktur}`}
-                                      value={editingNominalValue}
-                                      onChange={(e) =>
-                                        setEditingNominalValue(e.target.value)
-                                      }
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter')
-                                          handleSaveInlineNominal(inv.id);
-                                        if (e.key === 'Escape')
-                                          setEditingNominalId(null);
-                                      }}
-                                      autoFocus
-                                      placeholder="Nominal..."
-                                      className="w-24 px-1.5 py-0.5 text-xs font-mono border border-blue-400 rounded bg-white text-right"
-                                    />
+                                  {inv.noKwitansi && (
+                                    <span className="ml-1.5 text-[11px] text-[#1D1D1F] bg-[#1D1D1F]/[0.08] px-1.5 py-0.5 rounded font-semibold">
+                                      {inv.noKwitansi}
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  {isEditing ? (
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        aria-label={`Ubah nominal faktur ${inv.noFaktur}`}
+                                        value={editingNominalValue}
+                                        onChange={(e) =>
+                                          setEditingNominalValue(e.target.value)
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter')
+                                            handleSaveInlineNominal(inv.id);
+                                          if (e.key === 'Escape')
+                                            setEditingNominalId(null);
+                                        }}
+                                        autoFocus
+                                        placeholder="Nominal..."
+                                        className="w-24 px-2 py-1 rounded-lg text-xs font-mono border border-[#1D1D1F] bg-[#FFFFFF] text-right focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleSaveInlineNominal(inv.id)
+                                        }
+                                        aria-label="Simpan nominal"
+                                        className="p-1 rounded-lg bg-[#1D1D1F] text-[#FFFFFF] cursor-pointer"
+                                      >
+                                        <Check className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
                                     <button
-                                      onClick={() =>
-                                        handleSaveInlineNominal(inv.id)
-                                      }
-                                      aria-label="Simpan nominal"
-                                      className="p-0.5 bg-emerald-600 text-white rounded cursor-pointer"
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingNominalId(inv.id);
+                                        setEditingNominalValue(
+                                          inv.nominal ? String(inv.nominal) : ''
+                                        );
+                                      }}
+                                      className={`inline-flex items-center gap-1 font-mono px-2 py-0.5 rounded-lg tabular-nums cursor-pointer transition-colors ${
+                                        isZero
+                                          ? 'bg-[#1D1D1F]/[0.08] text-[#1D1D1F] font-semibold'
+                                          : 'text-[#1D1D1F] font-semibold hover:bg-[#F5F5F7]'
+                                      }`}
+                                      title="Klik untuk ubah nominal faktur"
                                     >
-                                      <Check className="w-3 h-3" />
+                                      {isZero
+                                        ? 'Rp 0 (Isi)'
+                                        : formatRupiah(inv.nominal)}
+                                      <Edit3 className="w-2.5 h-2.5 text-[#1D1D1F]/50" />
                                     </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    onClick={() => {
-                                      setEditingNominalId(inv.id);
-                                      setEditingNominalValue(
-                                        inv.nominal ? String(inv.nominal) : ''
-                                      );
-                                    }}
-                                    className={`inline-flex items-center gap-1 font-mono px-1.5 py-0.5 rounded cursor-pointer ${
-                                      isZero
-                                        ? 'bg-amber-100 text-amber-900 border border-amber-300 font-bold'
-                                        : 'text-slate-700 hover:bg-slate-100'
-                                    }`}
-                                    title="Klik untuk ubah nominal faktur"
-                                  >
-                                    {isZero
-                                      ? 'Rp 0 (Isi)'
-                                      : formatRupiah(inv.nominal)}
-                                    <Edit3 className="w-2.5 h-2.5 opacity-60" />
-                                  </button>
-                                )}
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </div>
 
-                      {/* Opsi Mode Kwitansi */}
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Opsi Cetak Kwitansi
-                        </label>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(
-                            [
-                              { mode: 'Gabung', label: 'Gabungan (1 Kw)' },
-                              { mode: 'Pisah', label: 'Sendiri / Pisah' },
-                              { mode: 'Tidak Wajib', label: 'Tanpa Kwitansi' },
-                            ] as { mode: AturanKwitansi; label: string }[]
-                          ).map(({ mode, label }) => (
-                            <button
-                              key={mode}
-                              onClick={() => {
-                                setModeOverrides((prev) => ({
+                        {/* Opsi Mode Kwitansi (Apple Pro Dark Segmented Control) */}
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#1D1D1F]/70 mb-1.5">
+                            Opsi Cetak Kwitansi
+                          </label>
+                          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#1D1D1F]/[0.07] border border-[#1D1D1F]/[0.1]">
+                            {(
+                              [
+                                { mode: 'Gabung', label: 'Gabungan (1 Kw)' },
+                                { mode: 'Pisah', label: 'Sendiri / Pisah' },
+                                { mode: 'Tidak Wajib', label: 'Tanpa Kwitansi' },
+                              ] as { mode: AturanKwitansi; label: string }[]
+                            ).map(({ mode, label }) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => {
+                                  setModeOverrides((prev) => ({
+                                    ...prev,
+                                    [cg.namaPelanggan]: mode,
+                                  }));
+                                  setLockedNumbersMap({});
+                                }}
+                                className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                                  cg.activeMode === mode
+                                    ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                                    : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Checkbox Ikut Cetak Tanda Terima */}
+                        <div className="flex items-center justify-between pt-1">
+                          <label className="inline-flex items-center gap-2 text-xs font-medium text-[#1D1D1F] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={cg.includeTT}
+                              onChange={(e) =>
+                                setIncludeTTOverrides((prev) => ({
                                   ...prev,
-                                  [cg.namaPelanggan]: mode,
-                                }));
-                                setLockedNumbersMap({});
-                              }}
-                              className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
-                                cg.activeMode === mode
-                                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                              }`}
-                            >
-                              {label}
-                            </button>
-                          ))}
+                                  [cg.namaPelanggan]: e.target.checked,
+                                }))
+                              }
+                              className="w-4 h-4 accent-[#0066CC] rounded"
+                            />
+                            Ikut Cetak Tanda Terima
+                          </label>
+                          <span className="text-[11px] text-[#1D1D1F]/65">
+                            Maks{' '}
+                            {settings.printerKalibrasi.ukuranKertas === 'PRS_5_5'
+                              ? 6
+                              : 14}{' '}
+                            baris/hal
+                          </span>
                         </div>
-                      </div>
 
-                      {/* Checkbox Ikut Cetak Tanda Terima */}
-                      <div className="flex items-center justify-between pt-1">
-                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={cg.includeTT}
-                            onChange={(e) =>
-                              setIncludeTTOverrides((prev) => ({
-                                ...prev,
-                                [cg.namaPelanggan]: e.target.checked,
-                              }))
-                            }
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                          />
-                          Ikut Cetak Tanda Terima
-                        </label>
-                        <span className="text-[11px] text-slate-400">
-                          Maks{' '}
-                          {settings.printerKalibrasi.ukuranKertas === 'PRS_5_5'
-                            ? 6
-                            : 14}{' '}
-                          baris/hal
-                        </span>
-                      </div>
-
-                      {/* Peringatan D4 jika faktur baru digabung dengan faktur lama */}
-                      {cg.hasMixedNewAndOld && (
-                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950">
-                          <strong>Perhatian:</strong> Sebagian faktur belum
-                          memiliki No. Kwitansi atau memiliki nomor berbeda.
-                          Mode Gabungan otomatis menerbitkan{' '}
-                          <strong>Nomor Kwitansi Baru</strong> agar nomor lama
-                          tidak ganda.
-                        </div>
-                      )}
-
-                      {/* Opsi Pakai Nomor Lama vs Buat Nomor Baru jika memenuhi syarat */}
-                      {cg.hasAnyExistingKwitansi &&
-                        !cg.hasMixedNewAndOld &&
-                        cg.activeMode !== 'Tidak Wajib' && (
-                          <div className="p-2 rounded-lg bg-blue-50/80 border border-blue-200 space-y-1">
-                            <div className="text-[10px] font-bold text-blue-900 uppercase">
-                              Nomor Kwitansi Sudah Ada
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              <button
-                                onClick={() => {
-                                  setReuseOldNumberOverrides((prev) => ({
-                                    ...prev,
-                                    [cg.namaPelanggan]: true,
-                                  }));
-                                  setLockedNumbersMap({});
-                                }}
-                                className={`py-1 px-2 rounded text-xs font-semibold cursor-pointer border ${
-                                  cg.reuseOldNumber
-                                    ? 'bg-blue-700 text-white border-blue-700'
-                                    : 'bg-white text-blue-800 border-blue-200'
-                                }`}
-                              >
-                                Pakai Nomor Lama
-                              </button>
-                              <button
-                                onClick={() => {
-                                  setReuseOldNumberOverrides((prev) => ({
-                                    ...prev,
-                                    [cg.namaPelanggan]: false,
-                                  }));
-                                  setLockedNumbersMap({});
-                                }}
-                                className={`py-1 px-2 rounded text-xs font-semibold cursor-pointer border ${
-                                  !cg.reuseOldNumber
-                                    ? 'bg-blue-700 text-white border-blue-700'
-                                    : 'bg-white text-blue-800 border-blue-200'
-                                }`}
-                              >
-                                Buat Nomor Baru
-                              </button>
-                            </div>
+                        {/* Peringatan D4 jika faktur baru digabung dengan faktur lama */}
+                        {cg.hasMixedNewAndOld && (
+                          <div className="p-3 rounded-xl bg-[#1D1D1F]/[0.06] border border-[#1D1D1F]/[0.15] text-xs text-[#1D1D1F]">
+                            <strong>Perhatian:</strong> Sebagian faktur belum
+                            memiliki No. Kwitansi atau memiliki nomor berbeda.
+                            Mode Gabungan otomatis menerbitkan{' '}
+                            <strong>Nomor Kwitansi Baru</strong> agar nomor lama
+                            tidak ganda.
                           </div>
                         )}
 
-                      {/* Preview & Edit Langsung Nomor Kwitansi (contoh: KW0880) & Terbilang */}
-                      {cg.activeMode !== 'Tidak Wajib' &&
-                        previewKwForCustomer.length > 0 && (
-                          <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="text-slate-600 font-bold shrink-0">
-                                No. Kwitansi:
-                              </span>
-                              <div className="flex items-center gap-1 flex-1 justify-end">
-                                <input
-                                  type="text"
-                                  value={
-                                    customNoKwitansiOverrides[cg.namaPelanggan] ??
-                                    previewKwForCustomer[0].noKwitansi
-                                  }
-                                  onChange={(e) =>
-                                    setCustomNoKwitansiOverrides((prev) => ({
-                                      ...prev,
-                                      [cg.namaPelanggan]: e.target.value,
-                                    }))
-                                  }
-                                  title="Klik untuk ketik/ubah Nomor Kwitansi secara manual (contoh: KW0880)"
-                                  className="w-36 px-2 py-0.5 text-right font-mono font-bold text-emerald-800 bg-emerald-50/70 border border-emerald-300 rounded focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                                />
+                        {/* Opsi Pakai Nomor Lama vs Buat Nomor Baru jika memenuhi syarat */}
+                        {cg.hasAnyExistingKwitansi &&
+                          !cg.hasMixedNewAndOld &&
+                          cg.activeMode !== 'Tidak Wajib' && (
+                            <div className="p-3 rounded-xl bg-[#FFFFFF] border border-[#1D1D1F]/[0.1] space-y-2">
+                              <div className="text-[11px] font-medium text-[#1D1D1F]/65">
+                                Nomor Kwitansi Sudah Ada
+                              </div>
+                              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.08]">
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    const kwText = previewKwForCustomer
-                                      .map((k) => k.noKwitansi)
-                                      .join(', ');
-                                    await copyTextSafe(kwText);
-                                    onNotify(`No. Kwitansi disalin: ${kwText}`);
+                                  onClick={() => {
+                                    setReuseOldNumberOverrides((prev) => ({
+                                      ...prev,
+                                      [cg.namaPelanggan]: true,
+                                    }));
+                                    setLockedNumbersMap({});
                                   }}
-                                  className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
-                                  title="Salin Nomor Kwitansi"
+                                  className={`py-1.5 px-2 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                                    cg.reuseOldNumber
+                                      ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-2xs'
+                                      : 'text-[#1D1D1F]/70'
+                                  }`}
                                 >
-                                  <Copy className="w-3 h-3" />
+                                  Pakai Nomor Lama
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReuseOldNumberOverrides((prev) => ({
+                                      ...prev,
+                                      [cg.namaPelanggan]: false,
+                                    }));
+                                    setLockedNumbersMap({});
+                                  }}
+                                  className={`py-1.5 px-2 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                                    !cg.reuseOldNumber
+                                      ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-2xs'
+                                      : 'text-[#1D1D1F]/70'
+                                  }`}
+                                >
+                                  Buat Nomor Baru
                                 </button>
                               </div>
                             </div>
-                            <div className="text-xs text-slate-600 italic leading-snug">
-                              {previewKwForCustomer[0].terbilangText}
-                            </div>
-                          </div>
-                        )}
+                          )}
 
-                      {/* Input Keterangan Pembayaran Opsional */}
-                      <div>
-                        <input
-                          type="text"
-                          aria-label={`Keterangan pembayaran untuk ${cg.namaPelanggan}`}
-                          value={keteranganOverrides[cg.namaPelanggan] || ''}
-                          onChange={(e) =>
-                            setKeteranganOverrides((prev) => ({
-                              ...prev,
-                              [cg.namaPelanggan]: e.target.value,
-                            }))
-                          }
-                          placeholder={`Untuk pembayaran: ${cg.invoices
-                            .map((i) => i.noFaktur)
-                            .join(', ')}`}
-                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                        />
+                        {/* Preview & Edit Langsung Nomor Kwitansi (contoh: KW0880) & Terbilang */}
+                        {cg.activeMode !== 'Tidak Wajib' &&
+                          previewKwForCustomer.length > 0 && (
+                            <div className="p-3 rounded-xl bg-[#FFFFFF] border border-[#1D1D1F]/[0.1] space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="text-[#1D1D1F]/65 font-medium shrink-0">
+                                  No. Kwitansi:
+                                </span>
+                                <div className="flex items-center gap-1 flex-1 justify-end">
+                                  <input
+                                    type="text"
+                                    value={
+                                      customNoKwitansiOverrides[cg.namaPelanggan] ??
+                                      previewKwForCustomer[0].noKwitansi
+                                    }
+                                    onChange={(e) =>
+                                      setCustomNoKwitansiOverrides((prev) => ({
+                                        ...prev,
+                                        [cg.namaPelanggan]: e.target.value,
+                                      }))
+                                    }
+                                    title="Klik untuk ketik/ubah Nomor Kwitansi secara manual (contoh: KW0880)"
+                                    className="w-36 px-2.5 py-1 rounded-lg text-right font-mono font-semibold text-[#1D1D1F] bg-[#F5F5F7] border border-[#1D1D1F]/[0.12] focus:outline-none focus:border-[#1D1D1F] focus:bg-[#FFFFFF]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const kwText = previewKwForCustomer
+                                        .map((k) => k.noKwitansi)
+                                        .join(', ');
+                                      await copyTextSafe(kwText);
+                                      onNotify(`No. Kwitansi disalin: ${kwText}`);
+                                    }}
+                                    className="p-1.5 rounded-lg bg-[#1D1D1F] hover:bg-[#1D1D1F]/85 text-[#FFFFFF] cursor-pointer"
+                                    title="Salin Nomor Kwitansi"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-[#1D1D1F]/65 italic leading-snug">
+                                {previewKwForCustomer[0].terbilangText}
+                              </div>
+                            </div>
+                          )}
+
+                        {/* Input Keterangan Pembayaran Opsional */}
+                        <div>
+                          <input
+                            type="text"
+                            aria-label={`Keterangan pembayaran untuk ${cg.namaPelanggan}`}
+                            value={keteranganOverrides[cg.namaPelanggan] || ''}
+                            onChange={(e) =>
+                              setKeteranganOverrides((prev) => ({
+                                ...prev,
+                                [cg.namaPelanggan]: e.target.value,
+                              }))
+                            }
+                            placeholder={`Untuk pembayaran: ${cg.invoices
+                              .map((i) => i.noFaktur)
+                              .join(', ')}`}
+                            className="w-full px-3 py-2 rounded-xl text-xs bg-[#FFFFFF] border border-[#1D1D1F]/[0.12] focus:outline-none focus:border-[#1D1D1F]"
+                          />
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {/* RIGHT PANEL: 3 Tab Output (LX-300+II Browser Print, Raw ESC/P, Gabung PDF) */}
-        <div className="xl:col-span-8 space-y-3">
-          {/* Output Tab Selector & Primary Actions */}
-          <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 flex flex-wrap items-center justify-between gap-2 no-print">
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+        <div className="xl:col-span-8 space-y-4">
+          {/* Output Tab Selector & Primary Actions (Apple Pro Dark/Gray Segmented Control Bar) */}
+          <div className="bg-[#FFFFFF] rounded-2xl border border-[#1D1D1F]/[0.14] p-3.5 flex flex-wrap items-center justify-between gap-3 no-print shadow-[0_2px_14px_rgba(29,29,31,0.03)]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#F5F5F7] p-1 rounded-full border border-[#1D1D1F]/[0.1]">
               <button
+                type="button"
                 onClick={() => setActiveOutputTab('dotmatrix')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                   activeOutputTab === 'dotmatrix'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                    : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
                 }`}
               >
-                <Printer className="w-3.5 h-3.5 text-blue-600" />
-                1. Cetak Epson LX-300+II (9 1/2&quot;)
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak LX-300+II (9.5&quot; × 11&quot;)</span>
               </button>
               <button
+                type="button"
                 onClick={() => setActiveOutputTab('escp')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                   activeOutputTab === 'escp'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                    : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
                 }`}
               >
-                <FileCode className="w-3.5 h-3.5 text-emerald-600" />
-                2. Raw ESC/P (.prn)
+                <FileCode className="w-3.5 h-3.5" />
+                <span>Raw ESC/P (.prn)</span>
               </button>
               <button
+                type="button"
                 onClick={() => setActiveOutputTab('pdf')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                   activeOutputTab === 'pdf'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                    : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
                 }`}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
-                3. Gabung PDF (TF Online)
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Gabung PDF</span>
               </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {activeOutputTab === 'dotmatrix' && (
                 <>
-                  <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                  <div className="inline-flex items-center bg-[#F5F5F7] p-1 rounded-full border border-[#1D1D1F]/[0.1]">
                     <button
                       type="button"
                       onClick={() => setKwitansiDesignMode('FINA')}
-                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-all ${
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-all ${
                         kwitansiDesignMode === 'FINA'
-                          ? 'bg-slate-900 text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-2xs'
+                          : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
                       }`}
                       title="Desain Kwitansi FINA AnyWhere (No. Faktur & No. Faktur Pjk)"
                     >
@@ -1285,10 +1296,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => setKwitansiDesignMode('EXCEL')}
-                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition-all ${
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium cursor-pointer transition-all ${
                         kwitansiDesignMode === 'EXCEL'
-                          ? 'bg-slate-900 text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-2xs'
+                          : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
                       }`}
                       title="Desain Kwitansi Excel Gabungan (KW0880 + Banner Vertikal)"
                     >
@@ -1297,38 +1308,39 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   </div>
 
                   {kwitansiDesignMode === 'FINA' && (
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#F5F5F7] border border-[#1D1D1F]/[0.12] text-[#1D1D1F] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={showRekeningBcaOnFina}
                         onChange={(e) =>
                           setShowRekeningBcaOnFina(e.target.checked)
                         }
-                        className="rounded border-slate-300 text-blue-600"
+                        className="accent-[#0066CC] rounded"
                       />
                       <span>+ Rek. BCA</span>
                     </label>
                   )}
 
                   <button
+                    type="button"
                     onClick={() => setShowCalibrator(!showCalibrator)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-all cursor-pointer ${
                       showCalibrator
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        ? 'bg-[#1D1D1F] text-[#FFFFFF] border-[#1D1D1F]'
+                        : 'bg-[#F5F5F7] text-[#1D1D1F] border-[#1D1D1F]/[0.12] hover:bg-[#1D1D1F]/[0.08]'
                     }`}
                   >
                     <Sliders className="w-3.5 h-3.5" />
-                    Kalibrasi 9 1/2&quot;
+                    <span>Kalibrasi</span>
                   </button>
                   <button
                     type="button"
                     onClick={handlePrintAndSave}
                     disabled={selectedInvoices.length === 0}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 shadow-xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-[13px] font-medium bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 disabled:opacity-40 cursor-pointer transition-all shadow-2xs"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    Cetak ke Printer LX-300+II
+                    <span>Cetak ke LX-300+II</span>
                   </button>
                 </>
               )}
@@ -1336,41 +1348,44 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               {activeOutputTab === 'escp' && (
                 <>
                   <button
+                    type="button"
                     onClick={handleCopyEscp}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#F5F5F7] border border-[#1D1D1F]/[0.12] text-[#1D1D1F] hover:bg-[#1D1D1F]/[0.08] cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    Salin Teks 80-Kolom
+                    <Copy className="w-3.5 h-3.5 text-[#1D1D1F]" />
+                    <span>Salin 80-Kolom</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleSaveNumbersOnly}
                     disabled={selectedInvoices.length === 0 || isSavingPrint}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#1D1D1F] text-[#FFFFFF] hover:bg-[#1D1D1F]/90 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    Kunci Nomor Saja
+                    <span>Kunci Nomor Saja</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleDownloadPrn}
                     disabled={selectedInvoices.length === 0 || isSavingPrint}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-medium bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 disabled:opacity-40 cursor-pointer transition-all"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Kunci Nomor &amp; Unduh .prn
+                    <span>Kunci &amp; Unduh .prn</span>
                   </button>
                 </>
               )}
             </div>
           </div>
 
-          {/* Calibration Drawer */}
+          {/* macOS Control Center Calibration Drawer */}
           {showCalibrator && activeOutputTab === 'dotmatrix' && (
-            <div className="bg-slate-900 text-white rounded-xl p-4 space-y-3 no-print">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Kalibrasi Posisi &amp; Kertas Continuous Form 9 1/2&quot; (Epson LX-300+II)
+            <div className="bg-[#1D1D1F] text-[#FFFFFF] p-5 rounded-2xl space-y-4 border border-[#FFFFFF]/10 no-print shadow-[0_12px_32px_rgba(29,29,31,0.16)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-[-0.01em] text-[#FFFFFF]/90">
+                  Kalibrasi Posisi &amp; Kertas Continuous Form 9.5&quot; × 11&quot; (2-Ply LX-300+II)
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1 bg-[#FFFFFF]/10 p-1 rounded-full">
                   {(
                     [
                       {
@@ -1389,11 +1404,12 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   ).map((p) => (
                     <button
                       key={p.id}
+                      type="button"
                       onClick={() => updateCalibration({ ukuranKertas: p.id })}
-                      className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
+                      className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-all ${
                         settings.printerKalibrasi.ukuranKertas === p.id
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          ? 'bg-[#0066CC] text-[#FFFFFF]'
+                          : 'text-[#FFFFFF]/70 hover:text-[#FFFFFF]'
                       }`}
                     >
                       {p.label}
@@ -1402,11 +1418,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-1">
                 <div>
-                  <label className="flex justify-between text-xs text-slate-300 mb-1">
+                  <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
                     <span>Geser Atas / Bawah (mm)</span>
-                    <span className="font-mono font-bold">
+                    <span className="font-mono font-semibold text-[#FFFFFF]">
                       {settings.printerKalibrasi.offsetAtasMm} mm
                     </span>
                   </label>
@@ -1420,13 +1436,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         offsetAtasMm: Number(e.target.value),
                       })
                     }
-                    className="w-full"
+                    className="w-full accent-[#0066CC]"
                   />
                 </div>
                 <div>
-                  <label className="flex justify-between text-xs text-slate-300 mb-1">
+                  <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
                     <span>Geser Kiri / Kanan (mm)</span>
-                    <span className="font-mono font-bold">
+                    <span className="font-mono font-semibold text-[#FFFFFF]">
                       {settings.printerKalibrasi.offsetKiriMm} mm
                     </span>
                   </label>
@@ -1440,11 +1456,11 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         offsetKiriMm: Number(e.target.value),
                       })
                     }
-                    className="w-full"
+                    className="w-full accent-[#0066CC]"
                   />
                 </div>
                 <div className="flex flex-col justify-center gap-1.5">
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs text-[#FFFFFF] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={
@@ -1455,7 +1471,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           tampilkanLogoDotMatrix: e.target.checked,
                         })
                       }
-                      className="rounded"
+                      className="accent-[#0066CC] rounded"
                     />
                     Tampilkan Logo pada Tanda Terima
                   </label>
@@ -1629,16 +1645,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       style={{
                         paddingTop: `${Math.max(
                           0,
-                          8 + settings.printerKalibrasi.offsetAtasMm
+                          6 + settings.printerKalibrasi.offsetAtasMm
                         )}mm`,
                         paddingLeft: `${Math.max(
                           0,
                           10 + settings.printerKalibrasi.offsetKiriMm
                         )}mm`,
                       }}
-                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-7 text-black print-sheet-half kwitansi-fina-sheet"
+                      className="bg-white rounded-xl border border-slate-300 shadow-xs px-8 py-5 text-black print-sheet-half kwitansi-fina-sheet"
                     >
-                      <div className="min-h-[115mm] flex flex-col justify-between bg-white text-black">
+                      <div className="min-h-[124mm] flex flex-col justify-between bg-white text-black">
                         {/* HEADER ATAS: Kotak PT. DAGSAP ENDURA EATORE di Kiri & KWITANSI di Kanan */}
                         <div className="flex items-start justify-between gap-6">
                           {/* Kotak Kiri */}
@@ -1680,7 +1696,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         </div>
 
                         {/* ISI TENGAH: Tagihan ke, Terbilang, Tgl kirim */}
-                        <div className="mt-8 space-y-5 pr-4">
+                        <div className="mt-6 space-y-4 pr-4">
                           {/* Baris 1: Tagihan ke */}
                           <div className="flex items-baseline">
                             <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
@@ -1692,7 +1708,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {/* Baris 2: Terbilang */}
-                          <div className="flex items-baseline pt-2">
+                          <div className="flex items-baseline pt-1">
                             <div className="w-[115px] shrink-0 text-[15px] kwitansi-fina-cursive">
                               Terbilang
                             </div>
@@ -1712,8 +1728,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
                         </div>
 
-                        {/* BAGIAN TOTAL FAKTUR & TGL */}
-                        <div className="mt-10 pr-4">
+                        {/* BAGIAN TOTAL FAKTUR, TGL, & RUANG TEMPEL MATERAI 34mm DI ATAS FINANCE ACCOUNTING */}
+                        <div className="mt-6 pr-4">
                           <div className="flex items-end justify-between">
                             {/* Kiri: Total Faktur : | Rp. 137,117,138 */}
                             <div className="flex items-center">
@@ -1726,7 +1742,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                             </div>
 
                             {/* Kanan: Tgl   8 Des 2026 */}
-                            <div className="w-[175px] border-b-[1.5px] border-black pb-0.5 flex items-baseline justify-between text-[15px] kwitansi-fina-sans mr-14 translate-y-2">
+                            <div className="w-[175px] border-b-[1.5px] border-black pb-0.5 flex items-baseline justify-between text-[15px] kwitansi-fina-sans mr-12">
                               <span>Tgl</span>
                               <span className="pr-3">
                                 {formatTanggalFina(primaryTglKirim)}
@@ -1735,21 +1751,33 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {showRekeningBcaOnFina && (
-                            <div className="mt-2 ml-[115px] text-[11.5px] font-semibold kwitansi-fina-sans">
+                            <div className="mt-1.5 ml-[115px] text-[11.5px] font-semibold kwitansi-fina-sans">
                               Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
                               ENDURA EATOR
                             </div>
                           )}
-                        </div>
 
-                        {/* FOOTER BAWAH: ASLAM-12/9/2026-4:07:37 PM & Finance Accounting */}
-                        <div className="mt-12 flex items-end justify-between pr-4">
-                          <div className="ml-[55px] text-[12px] kwitansi-fina-sans">
-                            {finaTimestamp}
+                          {/* RUANG KHUSUS TEMPEL MATERAI FISIK (Tinggi 34mm / 3.4 cm, Lebar 42mm di atas Finance Accounting) */}
+                          <div className="flex justify-end pr-12 pt-1.5 pb-1">
+                            <div className="w-[165px] h-[33mm] flex items-center justify-center">
+                              <div className="w-[40mm] h-[28mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
+                                <span className="font-semibold">
+                                  RUANG MATERAI
+                                </span>
+                                <span>(3.6 × 2.7 cm)</span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="w-[165px] mr-12 border-t-[1.5px] border-black pt-0.5 text-left text-[13.5px] kwitansi-fina-sans">
-                            {settings.penandatanganKwitansi ||
-                              'Finance Accounting'}
+
+                          {/* FOOTER BAWAH: ASLAM-12/9/2026-4:07:37 PM & Garis Atas Finance Accounting */}
+                          <div className="flex items-end justify-between">
+                            <div className="ml-[55px] text-[12px] kwitansi-fina-sans">
+                              {finaTimestamp}
+                            </div>
+                            <div className="w-[165px] mr-12 border-t-[1.5px] border-black pt-0.5 text-left text-[13.5px] kwitansi-fina-sans">
+                              {settings.penandatanganKwitansi ||
+                                'Finance Accounting'}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1773,7 +1801,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     className="bg-white rounded-xl border border-slate-300 shadow-xs p-4 text-black print-sheet-half kwitansi-excel-sheet"
                   >
                     {/* Bingkai Utama Kwitansi Excel */}
-                    <div className="border-[1.5px] border-black flex min-h-[118mm] bg-white text-black">
+                    <div className="border-[1.5px] border-black flex min-h-[124mm] bg-white text-black">
                       {/* Kolom Samping Kiri Vertikal (90 Derajat Bawah ke Atas) */}
                       <div className="w-[56px] shrink-0 border-r-[1.5px] border-black p-1.5 flex items-stretch justify-center">
                         <div className="border-[1.5px] border-black w-full flex items-center justify-center py-2 px-0.5">
@@ -1816,7 +1844,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {/* Baris 2: Telah Terima dari */}
-                          <div className="flex items-baseline pt-2.5">
+                          <div className="flex items-baseline pt-2">
                             <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
                               Telah Terima dari
                             </div>
@@ -1826,7 +1854,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {/* Baris 3: Terbilang */}
-                          <div className="flex items-baseline pt-4">
+                          <div className="flex items-baseline pt-3">
                             <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
                               Terbilang
                             </div>
@@ -1836,7 +1864,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
 
                           {/* Baris 4: Untuk pembayaran + baris-baris titik-titik seperti di Excel */}
-                          <div className="flex items-baseline pt-4">
+                          <div className="flex items-baseline pt-3">
                             <div className="w-[132px] shrink-0 pl-2.5 pb-1 font-bold text-[13.5px]">
                               Untuk pembayaran
                             </div>
@@ -1845,7 +1873,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                             </div>
                           </div>
 
-                          {/* Baris titik-titik lanjutan (persis baris 2051-2055 di Excel) + Info Rekening BCA */}
+                          {/* Baris titik-titik lanjutan + Info Rekening BCA */}
                           <div className="flex">
                             <div className="w-[132px] shrink-0" />
                             <div className="flex-1">
@@ -1853,10 +1881,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                 Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
                                 ENDURA EATOR
                               </div>
-                              <div className="h-5 border-b border-dotted border-black" />
-                              <div className="h-5 border-b border-dotted border-black" />
+                              <div className="h-4 border-b border-dotted border-black" />
                               {/* Baris Tanggal: titik-titik di tengah + Jakarta, 9-Des-26 di kanan */}
-                              <div className="flex items-end pt-1">
+                              <div className="flex items-end pt-0.5">
                                 <div className="flex-1 h-5 border-b border-dotted border-black" />
                                 <div className="w-[215px] shrink-0 text-center font-bold text-[13.5px] border-b border-dotted border-black pb-0.5">
                                   {settings.kotaKwitansi || 'Jakarta'},{' '}
@@ -1867,9 +1894,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </div>
                         </div>
 
-                        {/* Bagian Bawah: Kotak Total Faktur Rp 2,586,503.00 & Tanda Tangan Finance Accounting */}
-                        <div className="mt-4">
-                          <div className="flex items-end">
+                        {/* Bagian Bawah: Kotak Total Faktur & Ruang Tempel Materai 33mm di Atas Finance Accounting */}
+                        <div className="mt-2">
+                          <div className="flex items-center">
                             {/* Kotak Total Faktur */}
                             <div className="flex-1 border-t-[1.5px] border-r-[1.5px] border-b-[1.5px] border-black flex items-center py-1.5 px-2.5">
                               <span className="w-[122px] shrink-0 font-bold text-[14px]">
@@ -1882,12 +1909,19 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                 {formatAngkaKwitansiDesimal(kw.totalNominal)}
                               </span>
                             </div>
-                            {/* Spacer kanan sejajar kolom tanda tangan */}
-                            <div className="w-[215px] shrink-0" />
+                            {/* Ruang Tempel Materai Fisik di atas Finance Accounting (33mm) */}
+                            <div className="w-[215px] h-[33mm] shrink-0 flex items-center justify-center">
+                              <div className="w-[40mm] h-[27mm] border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center leading-tight select-none no-print">
+                                <span className="font-semibold">
+                                  RUANG MATERAI
+                                </span>
+                                <span>(3.6 × 2.7 cm)</span>
+                              </div>
+                            </div>
                           </div>
 
                           {/* Baris Paling Bawah: Finance Accounting */}
-                          <div className="flex items-end pt-6 pb-1">
+                          <div className="flex items-end pb-1">
                             <div className="flex-1 pl-2.5 text-[11px] font-bold">
                               Rek. BCA: 566-042-9800 a/n PT. DAGSAP ENDURA EATOR
                             </div>
@@ -1904,15 +1938,15 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               })}
             </div>
 
-          {/* TAB 2: RAW ESC/P 80-COLUMN MONOSPACE */}
+          {/* TAB 2: RAW ESC/P 80-COLUMN MONOSPACE (macOS Terminal Style) */}
           {activeOutputTab === 'escp' && (
-            <div className="bg-slate-950 text-emerald-400 rounded-xl border border-slate-800 p-4 font-mono text-xs overflow-x-auto no-print">
-              <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-800 text-xs text-slate-400">
+            <div className="bg-[#1D1D1F] text-[#F5F5F7] rounded-2xl border border-[#1D1D1F]/[0.08] p-5 font-mono text-xs overflow-x-auto no-print shadow-[0_8px_28px_rgba(29,29,31,0.12)]">
+              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#FFFFFF]/10 text-xs text-[#FFFFFF]/70">
                 <span>
-                  PREVIEW STREAM RAW ESC/P 80-KOLOM (EPSON LX-300+II • 300+ CPS)
+                  Preview Stream Raw ESC/P 80-Kolom (Epson LX-300+II · 300+ CPS)
                 </span>
                 <span>
-                  {tandaTerimaGroups.length} Tanda Terima •{' '}
+                  {tandaTerimaGroups.length} Tanda Terima ·{' '}
                   {kwitansiGroups.length} Kwitansi
                 </span>
               </div>
@@ -1925,179 +1959,188 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
           {/* TAB 3: GABUNG PDF (PDF-LIB CLIENT-SIDE, PER PELANGGAN) */}
           {activeOutputTab === 'pdf' && (
-            <div className="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 space-y-4 no-print">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#1D1D1F]/[0.14] overflow-hidden no-print shadow-[0_2px_14px_rgba(29,29,31,0.03)]">
+              <div className="bg-[#1D1D1F] text-[#FFFFFF] px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                  <h3 className="text-base font-semibold tracking-[-0.02em] text-[#FFFFFF]">
                     Gabung PDF Tukar Faktur Online (1 File PDF per Pelanggan)
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-[12px] text-[#F5F5F7]/70 mt-0.5">
                     Lampiran PDF diikat ke masing-masing pelanggan agar tidak
                     tercampur, dan nomor Kwitansi otomatis dikunci saat diunduh.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {customerGroups.length > 1 && (
                     <button
+                      type="button"
                       onClick={() => handleDownloadMergedPdf()}
                       disabled={
                         isGeneratingPdf || selectedInvoices.length === 0
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[#FFFFFF]/10 border border-[#FFFFFF]/15 text-[#FFFFFF] hover:bg-[#FFFFFF]/18 disabled:opacity-40 cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      Unduh Semua ({customerGroups.length} PDF Pelanggan)
+                      <Download className="w-3.5 h-3.5 text-[#FFFFFF]" />
+                      <span>Unduh Semua ({customerGroups.length} PDF)</span>
                     </button>
                   )}
                   <button
+                    type="button"
                     onClick={() => handleDownloadMergedPdf(activePdfCustomer)}
                     disabled={
                       isGeneratingPdf ||
                       selectedInvoices.length === 0 ||
                       !activePdfCustomer
                     }
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-[13px] font-medium bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 disabled:opacity-40 cursor-pointer transition-all"
                   >
                     <Sparkles className="w-4 h-4" />
-                    {isGeneratingPdf
-                      ? 'Mengunci Nomor & Menggabungkan...'
-                      : `Kunci Nomor & Unduh PDF (${
-                          activePdfCustomer.slice(0, 18) || 'Pelanggan'
-                        })`}
+                    <span>
+                      {isGeneratingPdf
+                        ? 'Menggabungkan...'
+                        : `Kunci & Unduh PDF (${
+                            activePdfCustomer.slice(0, 18) || 'Pelanggan'
+                          })`}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {/* Pemilih Pelanggan untuk Lampiran PDF */}
-              {customerGroups.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-100 rounded-lg">
-                  <span className="text-xs font-bold text-slate-700">
-                    Atur Lampiran PDF untuk Pelanggan:
-                  </span>
-                  {customerGroups.map((cg) => {
-                    const count = (
-                      pdfAttachmentsByCustomer[cg.namaPelanggan] || []
-                    ).length;
-                    return (
-                      <button
-                        key={cg.namaPelanggan}
-                        type="button"
-                        onClick={() => setActivePdfCustomer(cg.namaPelanggan)}
-                        className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
-                          activePdfCustomer === cg.namaPelanggan
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        {cg.namaPelanggan} ({count} Lampiran)
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Dropzone Upload PDF */}
-              <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50 hover:bg-slate-100/70 transition-colors cursor-pointer">
-                <Upload className="w-6 h-6 text-indigo-600 mb-1.5" />
-                <span className="text-xs font-bold text-slate-800">
-                  Klik untuk Upload Lampiran PDF Khusus{' '}
-                  <span className="text-indigo-700">
-                    {activePdfCustomer || 'Pelanggan'}
-                  </span>
-                </span>
-                <span className="text-xs text-slate-500 mt-0.5">
-                  SI, Faktur Pajak, PO, DO, BTB • Diproses 100% di browser
-                </span>
-                <input
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  multiple
-                  onChange={handleUploadPdfFiles}
-                  className="hidden"
-                />
-              </label>
-
-              {/* Urutan Halaman Bundel */}
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Urutan Halaman PDF untuk {activePdfCustomer}:
-                </div>
-
-                {tandaTerimaGroups.some(
-                  (t) => t.namaPelanggan === activePdfCustomer
-                ) && (
-                  <div className="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-blue-950">
-                      <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                      <span>Halaman 1: Tanda Terima Faktur</span>
-                    </div>
-                    <span className="text-xs font-mono text-blue-700">
-                      Otomatis
+              <div className="p-6 space-y-5">
+                {/* Pemilih Pelanggan untuk Lampiran PDF */}
+                {customerGroups.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.12]">
+                    <span className="text-xs font-semibold text-[#1D1D1F]/70 pl-1">
+                      Pelanggan:
                     </span>
+                    {customerGroups.map((cg) => {
+                      const count = (
+                        pdfAttachmentsByCustomer[cg.namaPelanggan] || []
+                      ).length;
+                      return (
+                        <button
+                          key={cg.namaPelanggan}
+                          type="button"
+                          onClick={() => setActivePdfCustomer(cg.namaPelanggan)}
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-all ${
+                            activePdfCustomer === cg.namaPelanggan
+                              ? 'bg-[#1D1D1F] text-[#FFFFFF]'
+                              : 'bg-[#FFFFFF] text-[#1D1D1F] border border-[#1D1D1F]/[0.1] hover:bg-[#1D1D1F]/[0.08]'
+                          }`}
+                        >
+                          {cg.namaPelanggan} ({count} Lampiran)
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
-                {kwitansiGroups.some(
-                  (k) => k.namaPelanggan === activePdfCustomer
-                ) && (
-                  <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-emerald-950">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>Halaman Berikutnya: Kwitansi Resmi</span>
-                    </div>
-                    <span className="text-xs font-mono text-emerald-700">
-                      Otomatis
+                {/* Dropzone Upload PDF */}
+                <label className="flex flex-col items-center justify-center p-7 rounded-2xl border-2 border-dashed border-[#1D1D1F]/[0.2] bg-[#F5F5F7] hover:bg-[#1D1D1F]/[0.06] transition-colors cursor-pointer">
+                  <Upload className="w-6 h-6 text-[#1D1D1F] mb-2" />
+                  <span className="text-[13px] font-semibold text-[#1D1D1F]">
+                    Klik untuk Upload Lampiran PDF Khusus{' '}
+                    <span className="underline decoration-[#0066CC]">
+                      {activePdfCustomer || 'Pelanggan'}
                     </span>
-                  </div>
-                )}
+                  </span>
+                  <span className="text-xs text-[#1D1D1F]/65 mt-0.5">
+                    SI, Faktur Pajak, PO, DO, BTB · Diproses 100% di browser
+                  </span>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    multiple
+                    onChange={handleUploadPdfFiles}
+                    className="hidden"
+                  />
+                </label>
 
-                {currentCustomerAttachments.map((att, idx) => (
-                  <div
-                    key={att.id}
-                    className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between text-xs"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <FileText className="w-4 h-4 text-indigo-600" />
-                      <div>
-                        <div className="font-semibold text-slate-800">
-                          {att.name}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          Lampiran {activePdfCustomer} •{' '}
-                          {(att.size / 1024).toFixed(1)} KB
+                {/* Urutan Halaman Bundel */}
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#1D1D1F]/70">
+                    Urutan Halaman PDF untuk {activePdfCustomer}:
+                  </div>
+
+                  {tandaTerimaGroups.some(
+                    (t) => t.namaPelanggan === activePdfCustomer
+                  ) && (
+                    <div className="p-3 rounded-xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.1] flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 font-medium text-[#1D1D1F]">
+                        <CheckCircle2 className="w-4 h-4 text-[#1D1D1F]" />
+                        <span>Halaman 1: Tanda Terima Faktur</span>
+                      </div>
+                      <span className="text-xs font-mono text-[#1D1D1F]/65">
+                        Otomatis
+                      </span>
+                    </div>
+                  )}
+
+                  {kwitansiGroups.some(
+                    (k) => k.namaPelanggan === activePdfCustomer
+                  ) && (
+                    <div className="p-3 rounded-xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.1] flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 font-medium text-[#1D1D1F]">
+                        <CheckCircle2 className="w-4 h-4 text-[#1D1D1F]" />
+                        <span>Halaman Berikutnya: Kwitansi Resmi</span>
+                      </div>
+                      <span className="text-xs font-mono text-[#1D1D1F]/65">
+                        Otomatis
+                      </span>
+                    </div>
+                  )}
+
+                  {currentCustomerAttachments.map((att, idx) => (
+                    <div
+                      key={att.id}
+                      className="p-3 rounded-xl bg-[#FFFFFF] border border-[#1D1D1F]/[0.12] flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <FileText className="w-4 h-4 text-[#1D1D1F]" />
+                        <div>
+                          <div className="font-semibold text-[#1D1D1F]">
+                            {att.name}
+                          </div>
+                          <div className="text-xs text-[#1D1D1F]/65">
+                            Lampiran {activePdfCustomer} ·{' '}
+                            {(att.size / 1024).toFixed(1)} KB
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveAttachment(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label="Geser lampiran naik"
+                          className="p-1.5 rounded-lg hover:bg-[#F5F5F7] text-[#1D1D1F] disabled:opacity-30 cursor-pointer"
+                          title="Geser Naik"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveAttachment(idx, 1)}
+                          disabled={idx === currentCustomerAttachments.length - 1}
+                          aria-label="Geser lampiran turun"
+                          className="p-1.5 rounded-lg hover:bg-[#F5F5F7] text-[#1D1D1F] disabled:opacity-30 cursor-pointer"
+                          title="Geser Turun"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeAttachment(att.id)}
+                          aria-label="Hapus lampiran PDF"
+                          className="p-1.5 rounded-lg hover:bg-[#1D1D1F]/[0.08] text-[#1D1D1F]/70 cursor-pointer"
+                          title="Hapus PDF"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => moveAttachment(idx, -1)}
-                        disabled={idx === 0}
-                        aria-label="Geser lampiran naik"
-                        className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                        title="Geser Naik"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => moveAttachment(idx, 1)}
-                        disabled={idx === currentCustomerAttachments.length - 1}
-                        aria-label="Geser lampiran turun"
-                        className="p-1 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                        title="Geser Turun"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => removeAttachment(att.id)}
-                        aria-label="Hapus lampiran PDF"
-                        className="p-1 rounded hover:bg-rose-50 text-rose-600 cursor-pointer"
-                        title="Hapus PDF"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           )}

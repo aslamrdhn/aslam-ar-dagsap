@@ -2,11 +2,16 @@
 
 @layer base {
   body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Plus Jakarta Sans', 'Helvetica Neue', Arial, sans-serif;
+    background-color: #F5F5F7;
+    color: #1D1D1F;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.011em;
   }
 
   code, pre, .font-mono, .tabular-nums {
-    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-family: 'SF Mono', 'IBM Plex Mono', ui-monospace, Menlo, Monaco, monospace;
     font-variant-numeric: tabular-nums;
   }
 }
@@ -52,7 +57,7 @@
 
 @media print {
   @page {
-    size: 9.5in auto;
+    size: 9.5in 11in;
     margin: 0mm;
   }
 

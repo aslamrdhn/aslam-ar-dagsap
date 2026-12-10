@@ -95,17 +95,17 @@ class WorkspaceErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-6 max-w-lg mx-auto mt-10 bg-white rounded-2xl border-2 border-rose-300 shadow-lg space-y-4 text-center">
-          <div className="text-sm font-bold text-rose-900">
-            Data Lokal Tidak Valid / Korup
+        <div className="p-8 max-w-lg mx-auto mt-12 bg-white rounded-3xl border border-black/[0.06] space-y-4 text-center shadow-[0_8px_30px_rgba(0,0,0,0.04)]">
+          <div className="text-base font-semibold tracking-[-0.02em] text-[#1D1D1F]">
+            Data Lokal Tidak Valid
           </div>
-          <p className="text-xs text-slate-600">{this.state.errorMessage}</p>
+          <p className="text-xs text-[#1D1D1F]/60">{this.state.errorMessage}</p>
           <button
             onClick={() => {
               this.props.onResetLocalData();
               this.setState({ hasError: false, errorMessage: '' });
             }}
-            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
+            className="px-5 py-2.5 bg-[#0066CC] hover:bg-[#0066CC]/90 text-[#FFFFFF] text-xs font-medium rounded-full transition-all cursor-pointer"
           >
             Pulihkan Data Default Aplikasi
           </button>
@@ -508,48 +508,49 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900">
-      {/* TOP HEADER DENGAN 3 MENU UTAMA */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 no-print">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          {/* Brand Identity */}
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-extrabold text-sm tracking-tighter shadow-xs">
+    <div className="min-h-screen flex flex-col bg-[#F5F5F7] text-[#1D1D1F] pb-20 md:pb-8">
+      {/* APPLE PRO DARK FROSTED GLASS GLOBAL NAVIGATION BAR (#1D1D1F) */}
+      <header className="bg-[#1D1D1F]/95 backdrop-blur-2xl saturate-180 text-[#FFFFFF] border-b border-[#FFFFFF]/10 sticky top-0 z-30 no-print">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+          {/* ZONE 1 (LEFT): Brand Identity */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-[9px] bg-[#F5F5F7] text-[#1D1D1F] flex items-center justify-center font-bold text-[11px] tracking-tight shrink-0 select-none">
               DEE
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-sm tracking-tight text-white">
-                  AR Ops &amp; Collector Hub
+                <span className="font-semibold text-[15px] tracking-[-0.02em] text-[#FFFFFF] truncate">
+                  Dagsap AR Hub
                 </span>
-                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-mono font-semibold uppercase bg-slate-800 text-blue-400 rounded border border-slate-700">
-                  PT. DAGSAP ENDURA EATORE
+                <span className="hidden sm:inline text-[#FFFFFF]/30">·</span>
+                <span className="hidden sm:inline text-[12px] font-medium text-[#F5F5F7]/65 truncate">
+                  PT. Dagsap Endura Eatore
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 hidden md:block">
-                Realtime Google Sheets • Cetak Kwitansi &amp; TT Epson LX-300+II
-                (Continuous Form 9 1/2&quot;)
-              </p>
             </div>
           </div>
 
-          {/* 3-TAB NAVIGATION */}
-          <nav className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700/80">
+          {/* ZONE 2 (CENTER - DESKTOP): Apple Dark Segmented Pill Navigation */}
+          <nav
+            aria-label="Navigasi Utama"
+            className="hidden md:flex items-center bg-[#FFFFFF]/10 p-1 rounded-full border border-[#FFFFFF]/10"
+          >
             <button
+              type="button"
               onClick={() => setActiveTab('faktur')}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                 activeTab === 'faktur'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                  ? 'bg-[#F5F5F7] text-[#1D1D1F] shadow-xs'
+                  : 'text-[#F5F5F7]/75 hover:text-[#FFFFFF]'
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>1. Data Faktur</span>
+              <span>Data Faktur</span>
               <span
-                className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                className={`text-[11px] tabular-nums px-1.5 py-0.2 rounded-full ${
                   activeTab === 'faktur'
-                    ? 'bg-blue-700 text-blue-100'
-                    : 'bg-slate-700 text-slate-300'
+                    ? 'bg-[#1D1D1F]/10 text-[#1D1D1F] font-semibold'
+                    : 'text-[#F5F5F7]/60'
                 }`}
               >
                 {invoices.length}
@@ -557,56 +558,61 @@ export function App() {
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('cetak')}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                 activeTab === 'cetak'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                  ? 'bg-[#F5F5F7] text-[#1D1D1F] shadow-xs'
+                  : 'text-[#F5F5F7]/75 hover:text-[#FFFFFF]'
               }`}
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>2. Cetak Kwitansi &amp; TT</span>
+              <span>Studio Cetak</span>
               {selectedInvoiceIds.length > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                    activeTab === 'cetak'
-                      ? 'bg-blue-700 text-white'
-                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  }`}
-                >
+                <span className="px-1.5 py-0.2 rounded-full bg-[#0066CC] text-[#FFFFFF] text-[11px] font-semibold tabular-nums">
                   {selectedInvoiceIds.length}
                 </span>
               )}
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('pengaturan')}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                 activeTab === 'pengaturan'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
+                  ? 'bg-[#F5F5F7] text-[#1D1D1F] shadow-xs'
+                  : 'text-[#F5F5F7]/75 hover:text-[#FFFFFF]'
               }`}
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>3. Pengaturan &amp; Koneksi Sheets</span>
+              <span>Pengaturan &amp; Sheets</span>
             </button>
           </nav>
 
-          {/* Status Indicator */}
-          <div className="hidden lg:flex items-center gap-2">
+          {/* ZONE 3 (RIGHT): Cloud Sync Status Pill */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => loadTabFromGoogleSheets(activeSheetTab, false)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                !isDemoMode
-                  ? 'bg-emerald-950/60 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/70'
-                  : 'bg-slate-800 border-slate-700 text-amber-300'
-              }`}
+              disabled={isLoadingSheets}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 min-h-[34px] rounded-full bg-[#FFFFFF]/10 hover:bg-[#FFFFFF]/18 text-[#F5F5F7] border border-[#FFFFFF]/12 text-[12px] font-medium transition-all cursor-pointer disabled:opacity-50"
               title="Klik untuk sinkronisasi ulang dari Google Sheets"
             >
-              <Link2 className="w-3 h-3" />
-              <span>
-                {!isDemoMode
-                  ? `Sheets Realtime: ${activeSheetTab}`
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isLoadingSheets
+                    ? 'bg-[#0066CC] animate-pulse'
+                    : !isDemoMode
+                    ? 'bg-[#0066CC]'
+                    : 'bg-[#F5F5F7]/40'
+                }`}
+              />
+              <Link2 className="w-3.5 h-3.5 text-[#F5F5F7]/80 shrink-0 hidden sm:inline" />
+              <span className="truncate max-w-[140px] sm:max-w-none">
+                {isLoadingSheets
+                  ? 'Sinkronisasi...'
+                  : !isDemoMode
+                  ? `Sheets · ${activeSheetTab}`
                   : 'Mode Lokal'}
               </span>
             </button>
@@ -615,7 +621,7 @@ export function App() {
       </header>
 
       {/* MAIN WORKSPACE */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6">
         <WorkspaceErrorBoundary onResetLocalData={handleResetDemo}>
           {activeTab === 'faktur' && (
             <DataFakturModule
@@ -706,25 +712,65 @@ export function App() {
         </WorkspaceErrorBoundary>
       </main>
 
-      {/* TOAST NOTIFICATIONS */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md no-print">
+      {/* MOBILE IOS DARK FROSTED GLASS TAB BAR (#1D1D1F) */}
+      <nav
+        aria-label="Navigasi Bawah Mobile"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#1D1D1F]/95 backdrop-blur-2xl saturate-180 border-t border-[#FFFFFF]/12 grid grid-cols-3 no-print"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('faktur')}
+          className={`min-h-[54px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+            activeTab === 'faktur'
+              ? 'text-[#FFFFFF]'
+              : 'text-[#F5F5F7]/55'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          <span>Faktur ({invoices.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('cetak')}
+          className={`min-h-[54px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+            activeTab === 'cetak'
+              ? 'text-[#FFFFFF]'
+              : 'text-[#F5F5F7]/55'
+          }`}
+        >
+          <Printer className="w-4 h-4" />
+          <span>Studio Cetak ({selectedInvoiceIds.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('pengaturan')}
+          className={`min-h-[54px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+            activeTab === 'pengaturan'
+              ? 'text-[#FFFFFF]'
+              : 'text-[#F5F5F7]/55'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+          <span>Pengaturan</span>
+        </button>
+      </nav>
+
+      {/* APPLE DYNAMIC ISLAND / MACOS FLOATING TOAST NOTIFICATIONS */}
+      <div className="fixed bottom-18 md:bottom-6 right-4 z-50 flex flex-col gap-2 max-w-md no-print">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold transition-all ${
-              t.type === 'error'
-                ? 'bg-rose-950 text-white border-rose-800'
-                : t.type === 'info'
-                ? 'bg-slate-900 text-white border-slate-700'
-                : 'bg-emerald-950 text-white border-emerald-800'
-            }`}
+            role="status"
+            className="flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-[0_12px_32px_rgba(29,29,31,0.25)] border text-[13px] font-medium tracking-[-0.01em] backdrop-blur-2xl transition-all bg-[#1D1D1F] text-[#FFFFFF] border-[#FFFFFF]/15"
           >
             {t.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-[#FFFFFF] shrink-0" />
             ) : t.type === 'info' ? (
-              <Info className="w-4 h-4 text-blue-400 shrink-0" />
+              <Info className="w-4 h-4 text-[#F5F5F7] shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#0066CC] shrink-0" />
             )}
             <span>{t.message}</span>
           </div>

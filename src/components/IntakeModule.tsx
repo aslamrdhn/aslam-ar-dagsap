@@ -310,42 +310,42 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1D1D1F]/[0.1] pb-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
-            + Tambah / Paste Faktur ke Tab &quot;{activeSheetName}&quot;
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#1D1D1F]">
+            Tambah Faktur ke Tab &ldquo;{activeSheetName}&rdquo;
           </h2>
-          <p className="text-xs text-slate-500">
-            Otomatis dikirim ke Google Sheets (<code className="font-mono">appendRows</code>) &amp; disimpan lokal
+          <p className="text-[12px] text-[#1D1D1F]/65 mt-0.5">
+            Otomatis dikirim ke Google Sheets (<code className="font-mono font-semibold text-[#1D1D1F]">appendRows</code>) &amp; disimpan lokal
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex items-center gap-1 p-1 bg-[#F5F5F7] rounded-full border border-[#1D1D1F]/[0.12]">
             <button
               type="button"
               onClick={() => setActiveTab('paste')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-full text-[12px] font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'paste'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                  : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
               }`}
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
-              Paste dari Excel / Sheets
+              Paste Excel / Sheets
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('manual')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-full text-[12px] font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'manual'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                  : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
               }`}
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              Input Manual Satuan
+              Input Manual
             </button>
           </div>
 
@@ -354,9 +354,9 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Tutup modal"
-              className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg"
+              className="w-8 h-8 rounded-full bg-[#1D1D1F] hover:bg-[#1D1D1F]/85 flex items-center justify-center text-[#FFFFFF] transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -365,15 +365,15 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
       {activeTab === 'paste' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono text-slate-600">
-              Format: Tanggal | No Faktur | Nama Pelanggan | Nominal | [Sentul/GW]
+            <span className="font-mono text-[#1D1D1F]/65">
+              Format: Tanggal · No Faktur · Nama Pelanggan · Nominal · [Sentul/GW]
             </span>
             <div className="flex items-center gap-2">
               <select
                 aria-label="Pilih asal lokasi default"
                 value={defaultAsal}
                 onChange={(e) => setDefaultAsal(e.target.value as AsalLokasi)}
-                className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-md font-semibold"
+                className="px-3 py-1.5 rounded-xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.14] font-medium text-[#1D1D1F] focus:outline-none focus:border-[#1D1D1F]"
               >
                 <option value="Sentul">Asal: Sentul</option>
                 <option value="GW">Asal: GW</option>
@@ -382,7 +382,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setRawPaste(SAMPLE_PASTE_TSV)}
-                className="px-3 py-1.5 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md flex items-center gap-1"
+                className="px-3 py-1.5 rounded-xl font-medium text-[#1D1D1F] bg-[#1D1D1F]/[0.08] hover:bg-[#1D1D1F]/[0.14] flex items-center gap-1 transition-colors cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Contoh Paste
@@ -392,7 +392,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 <button
                   type="button"
                   onClick={() => setRawPaste('')}
-                  className="px-2.5 py-1.5 text-rose-700 hover:bg-rose-50 rounded-md flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-xl font-medium text-[#1D1D1F]/70 hover:bg-[#1D1D1F]/[0.08] flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Bersihkan
@@ -407,16 +407,16 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             value={rawPaste}
             onChange={(e) => setRawPaste(e.target.value)}
             placeholder="Tempel (Ctrl+V) baris dari spreadsheet Sentul / GW di sini..."
-            className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white"
+            className="w-full p-3.5 rounded-2xl text-xs font-mono bg-[#F5F5F7] border border-[#1D1D1F]/[0.14] focus:outline-none focus:border-[#1D1D1F] focus:bg-[#FFFFFF] focus:ring-3 focus:ring-[#1D1D1F]/10 transition-all"
           />
 
           {parsedRows.length > 0 && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-slate-600">
-                  Terbaca <strong className="text-slate-900">{parsedRows.length}</strong> baris ·{' '}
-                  <strong className="text-emerald-700">{validRows.length} Siap Tambah</strong> ·{' '}
-                  <strong className="text-rose-700">
+                <div className="text-xs text-[#1D1D1F]/70">
+                  Terbaca <strong className="text-[#1D1D1F]">{parsedRows.length}</strong> baris ·{' '}
+                  <strong className="text-[#0066CC]">{validRows.length} Siap Tambah</strong> ·{' '}
+                  <strong className="text-[#1D1D1F]">
                     {parsedRows.length - validRows.length} Ditolak (Duplikat / Tanggal Invalid)
                   </strong>
                 </div>
@@ -425,26 +425,26 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                   type="button"
                   onClick={handleImportValidRows}
                   disabled={validRows.length === 0}
-                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40 flex items-center gap-1.5"
+                  className="px-5 py-2.5 text-[13px] font-medium text-[#FFFFFF] bg-[#0066CC] hover:bg-[#0066CC]/90 rounded-full disabled:opacity-40 flex items-center gap-1.5 cursor-pointer transition-all"
                 >
                   <Check className="w-4 h-4" />
-                  Tambahkan {validRows.length} Baris ke Tab &quot;{activeSheetName}&quot;
+                  Tambahkan {validRows.length} Baris ke Tab &ldquo;{activeSheetName}&rdquo;
                 </button>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-60">
+              <div className="overflow-x-auto rounded-2xl border border-[#1D1D1F]/[0.14] max-h-60">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3">Tgl Faktur</th>
-                      <th className="py-2 px-3">No. Faktur</th>
-                      <th className="py-2 px-3">Pelanggan</th>
-                      <th className="py-2 px-3 text-right">Nominal</th>
-                      <th className="py-2 px-3">Kolektor</th>
+                    <tr className="border-b border-[#1D1D1F] bg-[#1D1D1F] text-[11px] font-semibold text-[#F5F5F7]">
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Tgl Faktur</th>
+                      <th className="py-2.5 px-3">No. Faktur</th>
+                      <th className="py-2.5 px-3">Pelanggan</th>
+                      <th className="py-2.5 px-3 text-right">Nominal</th>
+                      <th className="py-2.5 px-3">Kolektor</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200 text-xs">
+                  <tbody className="divide-y divide-[#1D1D1F]/[0.08] text-xs">
                     {parsedRows.map((row, idx) => {
                       const isDup = row.isDuplicateInDb || row.isDuplicateInPaste;
                       return (
@@ -452,35 +452,37 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                           key={idx}
                           className={
                             isDup || row.hasInvalidDate
-                              ? 'bg-rose-50 text-rose-900'
-                              : 'bg-white'
+                              ? 'bg-[#F5F5F7] text-[#1D1D1F]/60'
+                              : idx % 2 === 1
+                              ? 'bg-[#F5F5F7]/70'
+                              : 'bg-[#FFFFFF]'
                           }
                         >
-                          <td className="py-2 px-3 whitespace-nowrap">
+                          <td className="py-2.5 px-3 whitespace-nowrap">
                             {isDup ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-rose-700">
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#1D1D1F]">
                                 <AlertOctagon className="w-3.5 h-3.5" />
-                                DUPLIKAT
+                                Duplikat
                               </span>
                             ) : row.hasInvalidDate ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-800">
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#1D1D1F]">
                                 <AlertTriangle className="w-3.5 h-3.5" />
-                                TGL INVALID
+                                Tgl Invalid
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#0066CC]">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                SIAP
+                                Siap
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-3 font-mono">{row.tglFaktur}</td>
-                          <td className="py-2 px-3 font-mono font-bold">{row.noFaktur}</td>
-                          <td className="py-2 px-3 font-semibold">{row.namaPelanggan}</td>
-                          <td className="py-2 px-3 text-right font-mono font-bold">
+                          <td className="py-2.5 px-3 font-mono">{row.tglFaktur}</td>
+                          <td className="py-2.5 px-3 font-mono font-semibold text-[#1D1D1F]">{row.noFaktur}</td>
+                          <td className="py-2.5 px-3 font-semibold text-[#1D1D1F]">{row.namaPelanggan}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums">
                             {formatRupiah(row.nominal)}
                           </td>
-                          <td className="py-2 px-3">{row.kolektor}</td>
+                          <td className="py-2.5 px-3">{row.kolektor}</td>
                         </tr>
                       );
                     })}
@@ -492,9 +494,9 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
         </div>
       ) : (
         <form onSubmit={handleManualSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
             <div>
-              <label htmlFor="man-no-faktur" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-no-faktur" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Nomor Faktur *
               </label>
               <input
@@ -504,14 +506,16 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 value={manNoFaktur}
                 onChange={(e) => setManNoFaktur(e.target.value)}
                 placeholder="12600060499"
-                className={`w-full px-3 py-2 font-mono border rounded-lg ${
-                  manualIsDuplicate ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                className={`w-full px-3.5 min-h-[40px] rounded-xl font-mono border focus:outline-none transition-all ${
+                  manualIsDuplicate
+                    ? 'border-[#1D1D1F] bg-[#F5F5F7]'
+                    : 'border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:ring-3 focus:ring-[#1D1D1F]/10'
                 }`}
               />
             </div>
 
             <div>
-              <label htmlFor="man-tgl-faktur" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-tgl-faktur" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Tanggal Faktur *
               </label>
               <input
@@ -520,12 +524,12 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 required
                 value={manTgl}
                 onChange={(e) => setManTgl(e.target.value)}
-                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                className="w-full px-3.5 min-h-[40px] rounded-xl font-mono border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="man-pelanggan" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-pelanggan" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Nama Pelanggan *
               </label>
               <input
@@ -536,7 +540,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 value={manPelanggan}
                 onChange={(e) => handleManualCustomerChange(e.target.value)}
                 placeholder="Ketik nama PT..."
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                className="w-full px-3.5 min-h-[40px] rounded-xl border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               />
               <datalist id="master-cust-list">
                 {customers.map((c) => (
@@ -548,7 +552,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label htmlFor="man-nominal" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-nominal" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Nominal (Rp)
               </label>
               <input
@@ -557,19 +561,19 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 value={manNominal}
                 onChange={(e) => setManNominal(e.target.value)}
                 placeholder="857.100 (Bisa 0 dulu)"
-                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                className="w-full px-3.5 min-h-[40px] rounded-xl font-mono border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="man-kolektor" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-kolektor" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Kolektor
               </label>
               <select
                 id="man-kolektor"
                 value={manKolektor}
                 onChange={(e) => setManKolektor(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3.5 min-h-[40px] rounded-xl border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               >
                 {collectors.map((k) => (
                   <option key={k} value={k}>
@@ -580,14 +584,14 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label htmlFor="man-kegiatan" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-kegiatan" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Kegiatan
               </label>
               <select
                 id="man-kegiatan"
                 value={manKegiatan}
                 onChange={(e) => setManKegiatan(e.target.value as TipeKegiatan)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3.5 min-h-[40px] rounded-xl border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               >
                 <option value="Tukar Faktur">Tukar Faktur</option>
                 <option value="Tukar Faktur Online">Tukar Faktur Online</option>
@@ -597,7 +601,7 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
             </div>
 
             <div>
-              <label htmlFor="man-tgl-dibawa" className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="man-tgl-dibawa" className="block text-[12px] font-medium text-[#1D1D1F]/70 mb-1.5">
                 Tanggal Dibawa
               </label>
               <input
@@ -605,16 +609,16 @@ export const IntakeModule: React.FC<IntakeModuleProps> = ({
                 type="date"
                 value={manTglDibawa}
                 onChange={(e) => setManTglDibawa(e.target.value)}
-                className="w-full px-3 py-2 font-mono border border-slate-300 rounded-lg"
+                className="w-full px-3.5 min-h-[40px] rounded-xl font-mono border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="flex justify-end pt-2 border-t border-slate-200">
+          <div className="flex justify-end pt-4 border-t border-[#1D1D1F]/[0.1]">
             <button
               type="submit"
               disabled={manualIsDuplicate || !manNoFaktur.trim()}
-              className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-40"
+              className="px-6 py-2.5 text-[13px] font-medium text-[#FFFFFF] bg-[#0066CC] hover:bg-[#0066CC]/90 rounded-full disabled:opacity-40 cursor-pointer transition-all"
             >
               Simpan &amp; Append ke Sheets
             </button>
