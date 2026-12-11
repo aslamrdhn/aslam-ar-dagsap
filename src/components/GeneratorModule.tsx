@@ -536,6 +536,32 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     kwitansiGroups,
   ]);
 
+  const isA4StandardMode = settings.printerKalibrasi.ukuranKertas === 'A4';
+
+  const physicalPrintSheets = useMemo(() => {
+    const sheets: Array<{
+      lembarKe: number;
+      isFullPageA4: boolean;
+      items: OrderedPrintDocItem[];
+    }> = [];
+
+    orderedPrintItems.forEach((item) => {
+      const isFull = item.kind === 'TT' && item.tt.isFullPageA4;
+      const existing = sheets.find((s) => s.lembarKe === item.lembarKe);
+      if (existing && !isFull && !existing.isFullPageA4) {
+        existing.items.push(item);
+      } else {
+        sheets.push({
+          lembarKe: item.lembarKe,
+          isFullPageA4: isFull,
+          items: [item],
+        });
+      }
+    });
+
+    return sheets;
+  }, [orderedPrintItems]);
+
   const orderedKwitansiItems = useMemo(
     () =>
       orderedPrintItems.filter(
@@ -1888,7 +1914,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             <div className="bg-[#1D1D1F] text-[#FFFFFF] p-5 rounded-2xl space-y-4 border border-[#FFFFFF]/10 no-print shadow-[0_12px_32px_rgba(29,29,31,0.16)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold tracking-[-0.01em] text-[#FFFFFF]/90">
-                  Kalibrasi Posisi &amp; Kertas Continuous Form 9.5&quot; × 11&quot; (2-Ply LX-300+II)
+                  {isA4StandardMode
+                    ? 'Kalibrasi Kertas A4 Standar (210 × 297 mm · Optimasi HP LaserJet Pro MFP M125a)'
+                    : 'Kalibrasi Posisi & Kertas Continuous Form 9.5" × 11" (2-Ply LX-300+II)'}
                 </span>
                 <div className="flex flex-wrap items-center gap-1 bg-[#FFFFFF]/10 p-1 rounded-full">
                   {(
@@ -1910,7 +1938,20 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => updateCalibration({ ukuranKertas: p.id })}
+                      onClick={() => {
+                        if (p.id === 'A4') {
+                          updateCalibration({
+                            ukuranKertas: 'A4',
+                            tinggiSetengahHalamanMm: Math.min(
+                              138,
+                              settings.printerKalibrasi
+                                .tinggiSetengahHalamanMm ?? 138
+                            ),
+                          });
+                        } else {
+                          updateCalibration({ ukuranKertas: p.id });
+                        }
+                      }}
                       className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-all ${
                         settings.printerKalibrasi.ukuranKertas === p.id
                           ? 'bg-[#0066CC] text-[#FFFFFF]'
@@ -1922,6 +1963,20 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   ))}
                 </div>
               </div>
+
+              {isA4StandardMode && (
+                <div className="rounded-xl bg-[#0066CC]/20 border border-[#0066CC]/40 px-3.5 py-2 text-[11.5px] text-[#FFFFFF]/90 leading-snug">
+                  <strong className="text-[#FFFFFF]">
+                    Mode A4 Standar aktif (HP LaserJet Pro MFP M125a):
+                  </strong>{' '}
+                  Bagian Atas (1/2) &amp; Bawah (2/2) otomatis dikunci menyatu
+                  dalam 1 lembar A4 utuh (210 × 297 mm, margin aman laser 6–8
+                  mm) agar tidak pernah terpisah ke halaman berikutnya. Di
+                  dialog Print browser pastikan ukuran kertas{' '}
+                  <strong className="text-[#FFFFFF]">A4</strong> &amp; Skala{' '}
+                  <strong className="text-[#FFFFFF]">100% / Default</strong>.
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-5 pt-1">
                 <div>
@@ -1968,15 +2023,30 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   <label className="flex justify-between text-xs text-[#FFFFFF]/70 mb-1.5">
                     <span>Tinggi 1/2 Halaman (mm)</span>
                     <span className="font-mono font-semibold text-[#FFFFFF]">
-                      {settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139} mm
+                      {isA4StandardMode
+                        ? Math.min(
+                            138,
+                            settings.printerKalibrasi.tinggiSetengahHalamanMm ??
+                              138
+                          )
+                        : settings.printerKalibrasi.tinggiSetengahHalamanMm ??
+                          139}{' '}
+                      mm
                     </span>
                   </label>
                   <input
                     type="range"
                     min={120}
-                    max={150}
+                    max={isA4StandardMode ? 138 : 150}
                     value={
-                      settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139
+                      isA4StandardMode
+                        ? Math.min(
+                            138,
+                            settings.printerKalibrasi.tinggiSetengahHalamanMm ??
+                              138
+                          )
+                        : settings.printerKalibrasi.tinggiSetengahHalamanMm ??
+                          139
                     }
                     onChange={(e) =>
                       updateCalibration({
@@ -2102,19 +2172,35 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             </div>
           )}
 
-          {/* TAB 1: DOT-MATRIX BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
+          {/* TAB 1: BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
+          {isA4StandardMode && (
+            <style media="print">{`
+              @page {
+                size: A4 portrait;
+                margin: 0mm;
+              }
+            `}</style>
+          )}
           <div
             style={
               {
                 '--half-sheet-h': `${
                   settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139
                 }mm`,
+                '--a4-half-sheet-h': `${Math.min(
+                  138,
+                  settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 138
+                )}mm`,
               } as React.CSSProperties
             }
             className={
               activeOutputTab === 'dotmatrix'
-                ? 'space-y-6 print-canvas-wrapper'
-                : 'hidden print:block print-canvas-wrapper'
+                ? `space-y-6 print-canvas-wrapper ${
+                    isA4StandardMode ? 'print-a4-mode' : ''
+                  }`
+                : `hidden print:block print-canvas-wrapper ${
+                    isA4StandardMode ? 'print-a4-mode' : ''
+                  }`
             }
           >
             {orderedPrintItems.length === 0 && (
@@ -2187,21 +2273,30 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               </div>
             )}
 
-            {orderedPrintItems.map((item) => {
+            {(() => {
+              const renderDocCard = (
+                item: OrderedPrintDocItem,
+                nestedInA4Pair = false
+              ) => {
               const isFullPageA4Sheet =
                 item.kind === 'TT' && item.tt.isFullPageA4;
-              const pageBreakClass = item.forcePageBreakAfter
-                ? 'print-force-page-break'
-                : '';
+              const pageBreakClass =
+                !nestedInA4Pair && item.forcePageBreakAfter
+                  ? 'print-force-page-break'
+                  : '';
               const tearGuideClass =
                 !isFullPageA4Sheet &&
-                settings.printerKalibrasi.tampilkanGarisBantuSobekan &&
+                (nestedInA4Pair ||
+                  settings.printerKalibrasi.tampilkanGarisBantuSobekan) &&
                 item.posisiLembar === 'ATAS'
                   ? 'print-tear-guide-line'
                   : '';
               const isAlreadyPrintedSingle = Boolean(
                 printedSingleDocIds[item.id]
               );
+              const cardFrameClass = nestedInA4Pair
+                ? 'bg-white text-black'
+                : 'bg-white rounded-xl border border-slate-300 shadow-xs text-black';
 
               const sheetPositionBanner = (
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-dashed border-[#1D1D1F]/15 text-[11px] font-sans">
@@ -2289,16 +2384,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 10 : 6) +
+                        (tt.isFullPageA4 ? 10 : nestedInA4Pair ? 3 : 6) +
                           settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 10 : 8) +
+                        (tt.isFullPageA4 ? 10 : nestedInA4Pair ? 2 : 8) +
                           settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
-                    className={`bg-white rounded-xl border border-slate-300 shadow-xs text-black tanda-terima-sheet ${
+                    className={`${cardFrameClass} tanda-terima-sheet ${
                       tt.isFullPageA4
                         ? 'px-8 py-6 print-sheet-full-a4'
                         : 'px-7 py-4 print-sheet-half'
@@ -2466,14 +2561,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        6 + settings.printerKalibrasi.offsetAtasMm
+                        (nestedInA4Pair ? 3 : 6) +
+                          settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
-                        8 + settings.printerKalibrasi.offsetKiriMm
+                        (nestedInA4Pair ? 2 : 8) +
+                          settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
-                    className={`bg-white rounded-xl border border-slate-300 shadow-xs px-6 py-4 text-black overflow-hidden print-sheet-half kwitansi-fina-sheet ${pageBreakClass} ${tearGuideClass}`}
+                    className={`${cardFrameClass} px-6 py-4 overflow-hidden print-sheet-half kwitansi-fina-sheet ${pageBreakClass} ${tearGuideClass}`}
                   >
                     {sheetPositionBanner}
                     <div className="bg-white text-black w-full">
@@ -2613,14 +2710,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      5 + settings.printerKalibrasi.offsetAtasMm
+                      (nestedInA4Pair ? 3 : 5) +
+                        settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
-                      5 + settings.printerKalibrasi.offsetKiriMm
+                      (nestedInA4Pair ? 2 : 5) +
+                        settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className={`bg-white rounded-xl border border-slate-300 shadow-xs p-3 text-black overflow-hidden print-sheet-half kwitansi-excel-sheet ${pageBreakClass} ${tearGuideClass}`}
+                  className={`${cardFrameClass} p-3 overflow-hidden print-sheet-half kwitansi-excel-sheet ${pageBreakClass} ${tearGuideClass}`}
                 >
                   {sheetPositionBanner}
                   {/* Bingkai Utama Kwitansi Excel */}
@@ -2749,7 +2848,47 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   </div>
                 </div>
               );
-            })}
+              };
+
+              if (isA4StandardMode) {
+                return physicalPrintSheets.map((sheet) => {
+                  if (sheet.isFullPageA4) {
+                    return renderDocCard(sheet.items[0], false);
+                  }
+                  return (
+                    <div
+                      key={`a4-sheet-${sheet.lembarKe}`}
+                      className="bg-white rounded-2xl border border-[#1D1D1F]/20 shadow-xs overflow-hidden print-a4-pair-sheet"
+                    >
+                      <div className="no-print px-4 py-2 bg-[#F5F5F7] border-b border-[#1D1D1F]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans">
+                        <span className="font-semibold text-[#1D1D1F]">
+                          Lembar A4 #{sheet.lembarKe} · Dikunci Menyatu (
+                          {sheet.items.length === 2
+                            ? 'Atas 1/2 + Bawah 2/2 dalam 1 Lembar'
+                            : '1 Dokumen pada 1/2 Atas'}
+                          )
+                        </span>
+                        <span className="text-[#0066CC] font-semibold">
+                          A4 210 × 297 mm · HP LaserJet Pro MFP M125a
+                        </span>
+                      </div>
+                      {sheet.items.map((sheetItem, idx) => (
+                        <React.Fragment key={sheetItem.id}>
+                          {idx === 1 && (
+                            <div className="no-print border-t border-dashed border-[#1D1D1F]/25 bg-[#F5F5F7]/60 py-1 text-center text-[10px] font-medium tracking-wide text-[#1D1D1F]/55 select-none">
+                              ✂ Garis Potong Tengah A4 (Menyatu dalam 1 Halaman Cetak)
+                            </div>
+                          )}
+                          {renderDocCard(sheetItem, true)}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  );
+                });
+              }
+
+              return orderedPrintItems.map((item) => renderDocCard(item, false));
+            })()}
           </div>
 
           {/* TAB 2: RAW ESC/P 80-COLUMN MONOSPACE (macOS Terminal Style) */}
