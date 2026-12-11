@@ -97,6 +97,13 @@ export interface InvoiceRecord {
   onlineChecklist?: OnlineChecklist;
 }
 
+export type PrintSequenceMode =
+  | 'PASANGKAN_PER_PELANGGAN'
+  | 'SEMUA_TT_LALU_KW'
+  | 'PISAH_LEMBAR_TT_KW'
+  | 'HANYA_TT'
+  | 'HANYA_KW';
+
 export interface AppSettings {
   namaPerusahaan: string;
   alamatBaris1: string;
@@ -117,6 +124,8 @@ export interface AppSettings {
     offsetAtasMm: number;
     offsetKiriMm: number;
     tinggiSetengahHalamanMm?: number;
+    urutanCetakDuaDokumen?: PrintSequenceMode;
+    tampilkanGarisBantuSobekan?: boolean;
     tampilkanLogoDotMatrix: boolean;
     modeCondensed80Col: boolean;
   };

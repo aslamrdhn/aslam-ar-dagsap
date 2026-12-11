@@ -31,6 +31,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     offsetAtasMm: 0,
     offsetKiriMm: 0,
     tinggiSetengahHalamanMm: 139,
+    urutanCetakDuaDokumen: 'PASANGKAN_PER_PELANGGAN',
+    tampilkanGarisBantuSobekan: false,
     tampilkanLogoDotMatrix: false,
     modeCondensed80Col: true,
   },

@@ -144,10 +144,15 @@
     padding-right: 8mm !important;
     padding-bottom: 2mm !important;
     margin: 0 !important;
+    position: relative !important;
   }
 
-  /* Pindah halaman setiap selesai 2 dokumen (atas + bawah = 1 lembar 11 inch penuh) */
-  .print-sheet-half:nth-child(2n) {
+  .print-sheet-half.print-tear-guide-line {
+    border-bottom: 1px dashed #000000 !important;
+  }
+
+  /* Pindah halaman setiap selesai dokumen bagian BAWAH atau saat dipaksa pisah lembar */
+  .print-sheet-half.print-force-page-break {
     break-after: page !important;
     page-break-after: always !important;
   }
