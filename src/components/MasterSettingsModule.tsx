@@ -370,6 +370,16 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('File logo harus berupa gambar (PNG, JPG, atau WebP)');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      onNotify('Ukuran file logo maksimal 1 MB agar penyimpanan browser tetap ringan');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -381,6 +391,7 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleExportJson = () => {
@@ -398,8 +409,10 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = `BACKUP_AR_DAGSAP_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify('Backup JSON berhasil diunduh');
   };
 
@@ -437,9 +450,17 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
     webAppUrlInput.trim().endsWith('/dev') ||
     webAppUrlInput.includes('/dev?');
 
-  const isLibraryUrlActive =
-    webAppUrlInput.toLowerCase().includes('/macros/library/') ||
-    decodeURIComponent(webAppUrlInput).toLowerCase().includes('/macros/library/');
+  const isLibraryUrlActive = (() => {
+    const lowerRaw = webAppUrlInput.toLowerCase();
+    if (lowerRaw.includes('/macros/library/')) return true;
+    try {
+      return decodeURIComponent(webAppUrlInput)
+        .toLowerCase()
+        .includes('/macros/library/');
+    } catch {
+      return false;
+    }
+  })();
 
   const handleUrlInputChange = (rawVal: string) => {
     let cleaned = rawVal.trim();
@@ -1269,8 +1290,9 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               <div className="p-4 rounded-2xl bg-[#F5F5F7] border border-[#1D1D1F]/[0.06]">
                 <strong>Arsitektur Cloudflare Worker + Static Assets:</strong>{' '}
                 Seluruh rute backend (<code>/api/auth/*</code>,{' '}
-                <code>/api/sheets-config</code>, dan{' '}
-                <code>/api/sheets-proxy</code>) dijalankan langsung oleh{' '}
+                <code>/api/sheets-config</code>,{' '}
+                <code>/api/sheets-proxy</code>, dan{' '}
+                <code>/api/segari/*</code>) dijalankan langsung oleh{' '}
                 <code>worker.ts</code>, sedangkan frontend Vite (
                 <code>./dist</code>) dilayani oleh Cloudflare Static Assets.
               </div>
@@ -1312,6 +1334,11 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                     <li>
                       <code>SHEETS_SECRET_KEY</code>: Kunci rahasia yang sama
                       dengan <code>SECRET_KEY</code> di Apps Script.
+                    </li>
+                    <li>
+                      <code>GEMINI_API_KEY</code> (Secret, opsional): Kunci API
+                      untuk fitur AI Vision pemilahan otomatis di tab Tukar
+                      Faktur Online Segari (<code>npx wrangler secret put GEMINI_API_KEY</code>).
                     </li>
                   </ul>
                 </li>

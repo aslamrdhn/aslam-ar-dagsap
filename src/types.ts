@@ -131,4 +131,55 @@ export interface AppSettings {
   };
 }
 
-export type ActiveTopTab = 'faktur' | 'cetak' | 'pengaturan';
+export type ActiveTopTab = 'faktur' | 'cetak' | 'online' | 'pengaturan';
+
+export type OnlineDocSlot =
+  | 'INVOICE'
+  | 'GOODS_RECEIPT'
+  | 'FAKTUR_PAJAK'
+  | 'OTHERS1'
+  | 'OTHERS2'
+  | 'UNASSIGNED';
+
+export interface OnlineUploadedDoc {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  bytes: Uint8Array;
+  pageCount: number;
+  thumbnailDataUrl: string;
+  aiImageBase64: string;
+  aiImageMimeType: 'image/jpeg' | 'image/png';
+  slot: OnlineDocSlot;
+  orderInSlot: number;
+  detectedLabel?: string;
+  confidence?: number;
+  aiReason?: string;
+}
+
+export interface SegariMetadata {
+  vendorCode: string;       // default: 'DEE'
+  category: string;         // default: 'DRY'
+  emailTo: string;          // default: 'tukarfaktur-category@segari.id'
+  noInvoice: string;
+  noGR: string;
+  noPO: string;
+  noFakturPajak: string;
+  tglInvoiceYmd: string;    // YYYY-MM-DD
+  nominal: number;          // integer bulat dari Kwitansi
+  topHari: number;          // default: 14
+}
+
+export interface OnlineTfHistoryEntry {
+  id: string;
+  processedAt: string;      // ISO string
+  customerName: string;     // 'PT Sayur Untuk Semua (Segari)'
+  noInvoice: string;
+  noGR: string;
+  tglInvoiceYmd: string;
+  nominal: number;
+  fileCount: number;
+  includedSlots: OnlineDocSlot[];
+  statusSync: 'BELUM_SYNC' | 'PROSES_ONLINE' | 'BERHASIL_TF';
+}

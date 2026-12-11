@@ -74,6 +74,11 @@
     margin: 0mm;
   }
 
+  @page a4-full-sheet {
+    size: A4 portrait;
+    margin: 0mm;
+  }
+
   html, body {
     background: #ffffff !important;
     color: #000000 !important;
@@ -162,12 +167,47 @@
     page-break-after: auto !important;
   }
 
+  /* Tanda Terima > 5 faktur: otomatis 1 lembar utuh ukuran A4 (tidak terpotong-potong) */
+  .print-sheet-full-a4 {
+    page: a4-full-sheet;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
+    padding-right: 10mm !important;
+    padding-bottom: 6mm !important;
+    margin: 0 !important;
+    position: relative !important;
+  }
+
+  .print-sheet-full-a4.print-force-page-break {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .print-sheet-full-a4:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
   /* Mode Cetak Satu per Satu (hanya mencetak 1 dokumen yang diklik user) */
-  body.is-printing-single-doc .print-sheet-half:not(.print-single-target) {
+  body.is-printing-single-doc .print-sheet-half:not(.print-single-target),
+  body.is-printing-single-doc .print-sheet-full-a4:not(.print-single-target) {
     display: none !important;
   }
 
-  body.is-printing-single-doc .print-sheet-half.print-single-target {
+  body.is-printing-single-doc .print-sheet-half.print-single-target,
+  body.is-printing-single-doc .print-sheet-full-a4.print-single-target {
     display: block !important;
     break-after: auto !important;
     page-break-after: auto !important;
@@ -175,7 +215,9 @@
   }
 
   .print-sheet-half table th,
-  .print-sheet-half table td {
+  .print-sheet-half table td,
+  .print-sheet-full-a4 table th,
+  .print-sheet-full-a4 table td {
     padding-top: 2.5px !important;
     padding-bottom: 2.5px !important;
   }

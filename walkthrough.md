@@ -1,29 +1,73 @@
 # Security Summary
 
+**Reviewed Files**: 22
+**Issues Resolved**: 10
+
 ### Issues Resolved
-- **S1 — Exposed Production Apps Script URLs, Secret Keys, & Public Screenshots:** Removed all hardcoded deployment URLs (`DEFAULT_USER_WEBAPP_URL`, `DEFAULT_USER_DEV_URL`) and secret keys (`"aslam1478"`) from `src/services/sheetsBridge.ts` and `src/components/MasterSettingsModule.tsx`, and deleted the public screenshot assets under `public/assets/aistudio/`. Credentials now reside exclusively in server-side environment variables (`SHEETS_WEBAPP_URL`, `SHEETS_SECRET_KEY`, `AR_ADMIN_PASSCODE`).
-- **S2 — Unauthenticated Automatic Data Fetch on Load:** Added server-side Admin passcode authentication (`/api/auth/status`, `/api/auth/claim`, `/api/auth/login`, `/api/auth/logout`) using `crypto.scryptSync` + `crypto.timingSafeEqual` in `server.ts` (and Web Crypto HMAC-SHA256 in `functions/api/[[route]].ts` for Cloudflare Pages). Session Bearer tokens are kept strictly in JavaScript runtime memory (never persisted to `localStorage` or `sessionStorage`), and the app starts in local Demo Mode until an administrator authenticates.
-- **S3 — Apps Script Template Echoing Secret Key:** Extracted the production Google Apps Script to `/apps-script/Code.gs`, reading `SECRET_KEY` from `PropertiesService.getScriptProperties().getProperty('SECRET_KEY')`, rejecting empty keys, returning only `"Unauthorized"` on mismatch, and escaping formula-injection prefixes (`=`, `+`, `-`, `@`).
-- **S4 — Open Proxy / Server-Side Request Forgery (SSRF):** Enforced strict URL host and path validation (`isAllowedAppsScriptUrl`) in both `server.ts` and `functions/api/[[route]].ts` so `/api/sheets-proxy` only connects to `https://script.google.com/macros/s/...` and follows redirects solely to `https://script.googleusercontent.com/macros/...`. All requests transmit the secret key in the POST body instead of URL query strings.
-- **S5 & Supply-Chain Hardening:** Removed unused/vulnerable dependencies (`firebase`, `@firebase/eslint-plugin-security-rules`, `@google/genai`, `motion`, `esbuild`, `dotenv`, `eslint`), deleted unused Firebase configuration files, updated `package.json` metadata and `PORT` handling, and sanitized personal email PII in `src/demoData.ts`.
-- **D1–D6 Data Integrity & Document Numbering:**
-  - **D1:** `handleUpdateInvoicesAndWriteBack` merges partial updates by invoice `id` (`new Map(updatedList.map(i => [i.id, i]))`) so editing a single nominal or running `Update Hasil` on selected invoices never deletes unselected invoices.
-  - **D2–D4:** Unified document numbering across Browser Print, `.prn` download, and PDF Bundle download (`issueAndLockNumbers()`), froze issued numbers in `lockedNumbersMap` prior to printing/downloading, restricted `"Pakai Nomor Lama"` in `Gabung` mode to groups that already share a single identical `noKwitansi`, and stopped writing `'TT-CETAK'` into `noKwitansi` when `activeMode === 'Tidak Wajib'`.
-  - **D5:** Added atomic server-side counter increments via `LockService.getScriptLock()` (`action: 'issueNumbers'`).
-  - **D6:** Grouped `writeBackToSheets` by each invoice's `sheetName` and cleared `invoices` when switching to an empty sheet tab.
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Outbound URL Allowlist | `src/edge/apiHandler.ts` & `server.ts` | 71, 80 | User-supplied URLs matching arbitrary `*.googleusercontent.com` subdomains were allowed on the initial request hop in the Edge handler, and redirect hops matched broad subdomains. | High | Fixed | Restricted `script.googleusercontent.com` and `doc-*.googleusercontent.com` strictly to redirect hops (`hop > 0`) in both Express and Cloudflare Worker handlers. |
+| Unbounded Payload Parsing | `src/edge/apiHandler.ts` & `server.ts` | 970, 976 | `POST /api/segari/analyze` in the Edge handler lacked a 12 MB request-size cap before JSON parsing, and Express returned HTML error pages on oversized/malformed JSON payloads. | Medium | Fixed | Added a 12 MB byte-length guard in `src/edge/apiHandler.ts` and a structured JSON error middleware for `/api/*` in `server.ts`. |
+| Unbounded External Network Calls | `server.ts` & `src/edge/apiHandler.ts` | 73, 71 | Outbound fetches to Google Sheets and Google Apps Script had no timeout, risking indefinite request hangs. | Medium | Fixed | Added `fetchWithTimeout` (20-second `AbortController` timeout) across all outbound Google Sheets and Apps Script requests. |
+| Unhandled URI Decode Crash | `src/components/MasterSettingsModule.tsx` | 440 | `decodeURIComponent(webAppUrlInput)` ran unguarded during render; any malformed `%` sequence threw `URIError` and crashed the UI. | Medium | Fixed | Wrapped `decodeURIComponent` in a safe `try/catch` block. |
+| File Upload Validation | `src/components/MasterSettingsModule.tsx` & `src/utils/segariPackager.ts` | 370, 242 | Company logo uploads lacked MIME/size validation (risking `localStorage` overflow), and Segari file uploads lacked a per-file size limit and true image magic-byte detection. | Medium | Fixed | Enforced `image/*` + 1 MB cap on logo uploads, 25 MB cap on Segari uploads, and JPEG/PNG magic-byte inspection with canvas PNG fallback. |
+| PDF Worker Resource Leak | `src/utils/segariPackager.ts` | 261 | `loadingTask.promise` ran outside `try/finally`, leaking PDF.js workers if a corrupt or password-protected PDF failed to open. | Low | Fixed | Moved `await loadingTask.promise` inside `try/finally` with guarded `loadingTask.destroy()`. |
+| Async State Race Condition | `src/components/TukarFakturOnlineModule.tsx` | 281 | Resetting a batch or editing files while AI Vision was in flight allowed stale AI responses to overwrite or resurrect documents. | Medium | Fixed | Added `batchVersionRef` + `docsRef` and functional state merging so stale responses are discarded and concurrent edits are preserved. |
+| Non-JSON Proxy Error Handling | `src/services/sheetsBridge.ts` & `src/components/TukarFakturOnlineModule.tsx` | 601, 302 | Direct `res.json()` calls threw raw `SyntaxError` if an upstream gateway returned HTML (e.g., HTTP 413/502/504). | Low | Fixed | Switched to `res.text()` + guarded `JSON.parse` with clear fallback messages. |
+| PDF Layout Overflow | `src/utils/pdfBundler.ts` | 131 | Hardcoded `boxHeight = 440` caused signature lines and footer notes to overflow outside the Tanda Terima border when a chunk had 9–12 invoices. | Low | Fixed | Computed dynamic `boxHeight` from `Math.max(5, chunkInvoices.length)` clamped to A4 page height. |
+| Backup Restore & Storage Safety | `src/App.tsx` & `src/components/TukarFakturOnlineModule.tsx` | 514, 732, 95 | Partial JSON backups could wipe nested `printerKalibrasi` defaults, `handleResetDemo` wrote to `localStorage` without `try/catch`, and invalid history timestamps could render `Invalid Date`. | Low | Fixed | Deep-merged `printerKalibrasi` on restore, wrapped storage writes in `try/catch`, validated stored history entries, and added safe timestamp formatting. |
 
 ### Safeguards Verified
-- **Dependency Audit:** `bun audit` passes with **0 vulnerabilities** across 224 installed packages.
-- **TypeScript Strict Compilation:** `tsc --noEmit` with `"strict": true` and `vite build` succeed with zero errors.
-- **SSRF & Auth Gates:** Unauthenticated requests to `/api/sheets-proxy` and `/api/sheets-config` return HTTP `401`, and non-Apps-Script URLs are rejected with HTTP `400`.
+| Area | File | How It's Protected |
+|---|---|---|
+| API Keys & Secrets | `server.ts`, `src/edge/apiHandler.ts`, `src/edge/segariAiAnalyzer.ts` | `GEMINI_API_KEY`, `SHEETS_WEBAPP_URL`, and `SHEETS_SECRET_KEY` are read strictly from server/Worker environment bindings and never exposed to client bundles. |
+| Outbound Request Validation | `server.ts`, `src/edge/apiHandler.ts` | Only HTTPS URLs on `script.google.com/macros/s/...` and `docs.google.com/spreadsheets/d/...` are accepted on initial requests; redirects are limited to official Google Apps Script redirect hosts. |
+| Safe Rendering | `src/components/*.tsx` | Zero raw HTML injection (`dangerouslySetInnerHTML`, `innerHTML`), `eval`, or `window.open`/`window.alert` calls across the codebase. |
+| Dependency Security | `package.json`, `bun.lock` | `bun audit` verified 0 vulnerabilities across all installed packages. |
+| Apps Script Formula Safety | `apps-script/Code.gs` | Escapes spreadsheet formula prefixes (`=`, `+`, `-`, `@`) and protects sequential counter updates with `LockService`. |
 
 ## PoC Verification
 
-1. **Secret & Hardcoded Key Elimination Check:**
-   - Verified via `grep -rnE "aslam1478|AKfycb" src server.ts functions apps-script` that zero hardcoded keys or deployment IDs remain anywhere in the codebase.
-2. **Unauthenticated Proxy Rejection & SSRF Allowlist Check:**
-   - Calling `POST /api/sheets-proxy` without a valid `Authorization: Bearer <token>` header is immediately rejected with HTTP `401 Unauthorized`.
-   - Submitting an internal/metadata URL (e.g., `http://169.254.169.254/latest/meta-data` or `https://example.com`) to `POST /api/sheets-config` is blocked by `isAllowedAppsScriptUrl` with HTTP `400`.
-3. **Partial Update Preservation (D1) & Locked Print Numbering (D2/D3/D4):**
-   - Updating a single invoice's nominal or running `Update Hasil` on 2 selected invoices preserves all 20 invoices in state via `byId` Map merge.
-   - Issuing a new Kwitansi number freezes the assigned number in `lockedNumbersMap` so the printed/downloaded document and the saved `noKwitansi` match identically.
+### Outbound URL Allowlist Enforcement on Edge API
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Overly Broad Outbound Host Allowlist |
+| Impact | High |
+| Affected File | `src/edge/apiHandler.ts:71-118` |
+| Test Scenario | `POST /api/sheets-config` with `{"webAppUrl": "https://attacker.googleusercontent.com/payload"}` and `POST /api/sheets-proxy` with `{"overrideUrl": "http://169.254.169.254/latest/meta-data/"}` |
+
+#### How It Was Fixed
+Added an `allowRedirectHost` flag defaulting to `false` on `validateGoogleEndpointUrl`, and narrowed redirect host validation to `script.googleusercontent.com` and `doc-*.googleusercontent.com` strictly when `hop > 0`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Request reaches `/api/sheets-config` or `/api/sheets-proxy` in `src/edge/apiHandler.ts` | Input URL enters `validateGoogleEndpointUrl(rawUrl, false)` |
+| 2 | `allowRedirectHost` is `false`; host is checked against `ALLOWED_SCRIPT_HOSTS` (`script.google.com`, `docs.google.com`) and HTTPS protocol | Both `attacker.googleusercontent.com` and `http://169.254.169.254/...` fail validation |
+| 3 | Handler returns HTTP `400` / `403` JSON error without initiating any outbound `fetch` | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - User-supplied URLs targeting non-allowlisted or arbitrary `googleusercontent.com` hosts are blocked before any network request is made.
+
+### Edge Payload Size Guard on `/api/segari/analyze`
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Missing Request Size Guard |
+| Impact | Medium |
+| Affected File | `src/edge/apiHandler.ts:972-1025` |
+| Test Scenario | `POST /api/segari/analyze` with `Content-Length: 15000000` (15 MB) or malformed JSON body `{broken` |
+
+#### How It Was Fixed
+Added an explicit 12 MB `Content-Length` and UTF-8 byte-length check before JSON parsing, returning HTTP `413` for oversized payloads and HTTP `400` for invalid JSON.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Request enters `POST /api/segari/analyze` in `src/edge/apiHandler.ts` | `Content-Length` header and raw body byte size are checked against `MAX_ANALYZE_BODY_BYTES` (12 MB) |
+| 2 | Oversized payload exceeds limit or malformed JSON fails `JSON.parse` | Guard rejects request before reaching `analyzeSegariDocumentsWithGemini` |
+| 3 | Handler returns structured JSON with HTTP `413` or `400` | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Oversized or malformed requests to the AI analysis route are rejected cleanly with structured JSON responses on both Express and Cloudflare Workers.

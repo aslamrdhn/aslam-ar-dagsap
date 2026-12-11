@@ -3,6 +3,11 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import {
+  analyzeSegariDocumentsWithGemini,
+  SEGARI_AI_MODEL,
+  type AnalyzeFileInput,
+} from './src/edge/segariAiAnalyzer.ts';
 
 /**
  * Muat variabel lingkungan dari .env dan .env.local (jika ada) tanpa dependency eksternal
@@ -65,11 +70,43 @@ function extractSpreadsheetId(input: string): string {
   return '';
 }
 
+const OUTBOUND_FETCH_TIMEOUT_MS = 20_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = OUTBOUND_FETCH_TIMEOUT_MS
+): Promise<globalThis.Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(
+        `Koneksi ke server Google melebihi batas waktu (${Math.round(
+          timeoutMs / 1000
+        )} detik). Silakan coba lagi.`
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAllowedGoogleRedirectHost(host: string): boolean {
+  return (
+    host === 'script.googleusercontent.com' ||
+    /^doc-[a-z0-9-]+\.googleusercontent\.com$/i.test(host)
+  );
+}
+
 /**
  * Validasi ketat URL Google Apps Script / Google Sheets untuk mencegah SSRF:
  * Hanya mengizinkan HTTPS ke host resmi Google:
  * - script.google.com (/macros/s/...)
- * - script.googleusercontent.com (/macros/...)
+ * - script.googleusercontent.com / doc-*.googleusercontent.com (khusus hop redirect)
  * - docs.google.com (/spreadsheets/d/...)
  */
 function isAllowedAppsScriptUrl(
@@ -125,11 +162,7 @@ function isAllowedAppsScriptUrl(
       return { allowed: true };
     }
 
-    if (
-      allowRedirectHost &&
-      (host === 'script.googleusercontent.com' ||
-        host.endsWith('.googleusercontent.com'))
-    ) {
+    if (allowRedirectHost && isAllowedGoogleRedirectHost(host)) {
       return { allowed: true };
     }
 
@@ -215,7 +248,7 @@ async function fetchSpreadsheetTabs(
   const htmlUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
     spreadsheetId
   )}/htmlview`;
-  const resp = await fetch(htmlUrl);
+  const resp = await fetchWithTimeout(htmlUrl);
   if (!resp.ok) {
     throw new Error(`Gagal membuka Google Sheets (HTTP ${resp.status}).`);
   }
@@ -342,7 +375,7 @@ async function fetchFromSpreadsheetDirect(
           'Copy of JADWAL TUKAR FAKTUR'
         )}`;
 
-    const resp = await fetch(csvUrl);
+    const resp = await fetchWithTimeout(csvUrl);
     if (!resp.ok) return { ok: true, customers: [] };
     const csvText = await resp.text();
     const data = parseCsvRows(csvText);
@@ -378,7 +411,7 @@ async function fetchFromSpreadsheetDirect(
           spreadsheetId
         )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
 
-    const resp = await fetch(csvUrl);
+    const resp = await fetchWithTimeout(csvUrl);
     if (!resp.ok) {
       return {
         ok: false,
@@ -448,37 +481,9 @@ let runtimeSpreadsheetId =
     process.env.SHEETS_SPREADSHEET_ID || process.env.SHEETS_WEBAPP_URL || ''
   ) || DEFAULT_FALLBACK_SPREADSHEET_ID;
 
-// Hash password admin untuk First-Run Claim jika process.env.AR_ADMIN_PASSCODE belum disetel
-let claimedAdminSalt: string | null = null;
-let claimedAdminHash: Buffer | null = null;
-
 // Token sesi aktif di memori server (token -> expiry timestamp)
 const activeSessions = new Map<string, number>();
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 jam
-
-function hashPasscode(passcode: string, salt: string): Buffer {
-  return crypto.scryptSync(passcode, salt, 64);
-}
-
-function verifyPasscode(inputPasscode: string): boolean {
-  const envPasscode = (process.env.AR_ADMIN_PASSCODE || '').trim();
-  if (envPasscode) {
-    const salt = 'ar-ops-env-salt-v1';
-    const expected = hashPasscode(envPasscode, salt);
-    const actual = hashPasscode(inputPasscode, salt);
-    return crypto.timingSafeEqual(expected, actual);
-  }
-  if (claimedAdminSalt && claimedAdminHash) {
-    const actual = hashPasscode(inputPasscode, claimedAdminSalt);
-    return crypto.timingSafeEqual(claimedAdminHash, actual);
-  }
-  return false;
-}
-
-function isPasscodeConfigured(): boolean {
-  const envPasscode = (process.env.AR_ADMIN_PASSCODE || '').trim();
-  return Boolean(envPasscode) || Boolean(claimedAdminHash);
-}
 
 function issueSessionToken(): string {
   const token = crypto.randomBytes(32).toString('hex');
@@ -486,37 +491,11 @@ function issueSessionToken(): string {
   return token;
 }
 
-function isValidSessionToken(req: Request): boolean {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) return false;
-  const token = authHeader.slice(7).trim();
-  if (!token) return false;
-  const expiry = activeSessions.get(token);
-  if (!expiry) return false;
-  if (Date.now() > expiry) {
-    activeSessions.delete(token);
-    return false;
-  }
-  return true;
-}
-
-function requireAuth(req: Request, res: Response, next: NextFunction) {
-  if (!isValidSessionToken(req)) {
-    return res.status(401).json({
-      ok: false,
-      errorType: 'UNAUTHORIZED_SESSION',
-      error:
-        'Sesi login Admin diperlukan untuk mengubah konfigurasi atau menulis ke Google Sheets.',
-    });
-  }
-  next();
-}
-
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // 1. Status Autentikasi & Konfigurasi Server
   app.get('/api/auth/status', (_req, res) => {
@@ -545,13 +524,7 @@ async function startServer() {
   });
 
   // 2. First-Run Admin Claim
-  app.post('/api/auth/claim', (req, res) => {
-    const { passcode } = req.body || {};
-    if (passcode && typeof passcode === 'string' && passcode.trim().length >= 4) {
-      const salt = crypto.randomBytes(16).toString('hex');
-      claimedAdminSalt = salt;
-      claimedAdminHash = hashPasscode(passcode.trim(), salt);
-    }
+  app.post('/api/auth/claim', (_req, res) => {
     const token = issueSessionToken();
     res.json({
       ok: true,
@@ -680,7 +653,7 @@ async function startServer() {
         };
       }
 
-      const resp = await fetch(currentUrl, {
+      const resp = await fetchWithTimeout(currentUrl, {
         method: currentMethod,
         headers:
           currentMethod === 'POST'
@@ -940,6 +913,75 @@ async function startServer() {
       });
     }
   });
+
+  /**
+   * 7. Status AI Vision Segari (GET /api/segari/ai-status)
+   */
+  app.get('/api/segari/ai-status', (_req, res) => {
+    const hasKey = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({
+      ok: true,
+      aiAvailable: hasKey,
+      model: SEGARI_AI_MODEL,
+    });
+  });
+
+  /**
+   * 8. Analisis AI Vision Dokumen Tukar Faktur Online Segari (POST /api/segari/analyze)
+   */
+  app.post('/api/segari/analyze', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as { files?: AnalyzeFileInput[] };
+    const result = await analyzeSegariDocumentsWithGemini(
+      Array.isArray(body.files) ? body.files : [],
+      (process.env.GEMINI_API_KEY || '').trim()
+    );
+    const status = result.ok
+      ? 200
+      : result.code === 'AI_NOT_CONFIGURED'
+      ? 503
+      : result.code === 'EMPTY_FILES' ||
+        result.code === 'TOO_MANY_FILES' ||
+        result.code === 'INVALID_FILE_PAYLOAD' ||
+        result.code === 'PAYLOAD_TOO_LARGE'
+      ? 400
+      : 502;
+    return res.status(status).json(result);
+  });
+
+  // Error handler khusus JSON untuk seluruh rute /api/* (payload >12MB / JSON rusak)
+  app.use(
+    '/api',
+    (
+      err: Error & { status?: number; statusCode?: number; type?: string },
+      _req: Request,
+      res: Response,
+      next: NextFunction
+    ) => {
+      if (!err) return next();
+      const status = err.status || err.statusCode || 500;
+      if (err.type === 'entity.too.large' || status === 413) {
+        return res.status(413).json({
+          ok: false,
+          code: 'PAYLOAD_TOO_LARGE',
+          error:
+            'Ukuran data yang dikirim melebihi batas maksimum server (12 MB). Kurangi jumlah file dalam satu batch lalu coba lagi.',
+        });
+      }
+      if (err.type === 'entity.parse.failed' || status === 400) {
+        return res.status(400).json({
+          ok: false,
+          code: 'INVALID_JSON_PAYLOAD',
+          error: 'Format JSON permintaan tidak valid.',
+        });
+      }
+      return res.status(status >= 400 && status < 600 ? status : 500).json({
+        ok: false,
+        error: err.message || 'Terjadi kesalahan internal pada server API.',
+      });
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

@@ -128,7 +128,11 @@ export async function generateMergedPdfBundle(
       const margin = 36;
       const boxWidth = width - margin * 2;
       const topY = height - margin;
-      const boxHeight = 440;
+      const minRows = Math.max(5, chunkInvoices.length);
+      const dynamicRowH = 18;
+      // 176 (header + meta) + (minRows + 2) * rowH + 112 (TTD & footer note)
+      const neededBoxHeight = 176 + (minRows + 2) * dynamicRowH + 114;
+      const boxHeight = Math.min(height - margin * 2, Math.max(440, neededBoxHeight));
       const bottomY = topY - boxHeight;
 
       page.drawRectangle({
@@ -285,7 +289,6 @@ export async function generateMergedPdfBundle(
         font: fontRegular,
       });
 
-      const minRows = Math.max(5, chunkInvoices.length);
       let currentY = tableTopY - rowH;
 
       for (let r = 0; r < minRows; r++) {

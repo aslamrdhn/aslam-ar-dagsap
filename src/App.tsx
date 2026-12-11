@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Info,
   Link2,
+  Send,
 } from 'lucide-react';
 import {
   InvoiceRecord,
@@ -32,6 +33,7 @@ import {
 import { DataFakturModule } from './components/DataFakturModule';
 import { GeneratorModule } from './components/GeneratorModule';
 import { MasterSettingsModule } from './components/MasterSettingsModule';
+import { TukarFakturOnlineModule } from './components/TukarFakturOnlineModule';
 
 const LS_INVOICES_KEY = 'ar_ops_dee_invoices_v3';
 const LS_CUSTOMERS_KEY = 'ar_ops_dee_customers_v3';
@@ -118,6 +120,9 @@ class WorkspaceErrorBoundary extends React.Component<
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTopTab>('faktur');
+  const [preselectedOnlineInvoiceId, setPreselectedOnlineInvoiceId] = useState<
+    string | null
+  >(null);
 
   // Validated LocalStorage-backed state
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => {
@@ -506,9 +511,13 @@ export function App() {
     setCustomers(DEMO_CUSTOMERS);
     setSettings(DEFAULT_SETTINGS);
     setSelectedInvoiceIds(demoInvs.slice(0, 2).map((i) => i.id));
-    localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(demoInvs));
-    localStorage.setItem(LS_CUSTOMERS_KEY, JSON.stringify(DEMO_CUSTOMERS));
-    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+    try {
+      localStorage.setItem(LS_INVOICES_KEY, JSON.stringify(demoInvs));
+      localStorage.setItem(LS_CUSTOMERS_KEY, JSON.stringify(DEMO_CUSTOMERS));
+      localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS));
+    } catch {
+      // abaikan error kuota penyimpanan browser
+    }
     showToast('Data lokal berhasil di-reset ke pengaturan awal', 'info');
   };
 
@@ -582,6 +591,19 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setActiveTab('online')}
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
+                activeTab === 'online'
+                  ? 'bg-[#F5F5F7] text-[#1D1D1F] shadow-xs'
+                  : 'text-[#F5F5F7]/75 hover:text-[#FFFFFF]'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Tukar Faktur Online</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('pengaturan')}
               className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-medium transition-all cursor-pointer ${
                 activeTab === 'pengaturan'
@@ -646,10 +668,14 @@ export function App() {
                 setSelectedInvoiceIds(ids);
                 setActiveTab('cetak');
               }}
+              onSendToOnlineTF={(inv) => {
+                setPreselectedOnlineInvoiceId(inv.id);
+                setActiveTab('online');
+              }}
               onSelectInvoice={(inv) => {
                 setSelectedInvoiceIds([inv.id]);
               }}
-              onNotify={(msg) => showToast(msg, 'success')}
+              onNotify={(msg, type) => showToast(msg, type)}
             />
           )}
 
@@ -667,6 +693,21 @@ export function App() {
               }
               onUpdateNominalInline={handleUpdateNominalInline}
               onNotify={(msg) => showToast(msg, 'success')}
+            />
+          )}
+
+          {activeTab === 'online' && (
+            <TukarFakturOnlineModule
+              invoices={invoices}
+              customers={customers}
+              activeSheetTab={activeSheetTab}
+              isConnectedToSheets={!isDemoMode}
+              preselectedInvoiceId={preselectedOnlineInvoiceId}
+              onClearPreselectedInvoice={() =>
+                setPreselectedOnlineInvoiceId(null)
+              }
+              onUpdateInvoicesAndWriteBack={handleUpdateInvoicesAndWriteBack}
+              onNotify={(msg, type) => showToast(msg, type)}
             />
           )}
 
@@ -695,6 +736,10 @@ export function App() {
                   setSettings({
                     ...DEFAULT_SETTINGS,
                     ...(data.settings || {}),
+                    printerKalibrasi: {
+                      ...DEFAULT_SETTINGS.printerKalibrasi,
+                      ...(data.settings?.printerKalibrasi || {}),
+                    },
                   });
                   showToast('Data backup JSON berhasil dipulihkan!', 'success');
                 } else {
@@ -720,7 +765,7 @@ export function App() {
       {/* MOBILE IOS DARK FROSTED GLASS TAB BAR (#1D1D1F) */}
       <nav
         aria-label="Navigasi Bawah Mobile"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#1D1D1F]/95 backdrop-blur-2xl saturate-180 border-t border-[#FFFFFF]/12 grid grid-cols-3 no-print"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#1D1D1F]/95 backdrop-blur-2xl saturate-180 border-t border-[#FFFFFF]/12 grid grid-cols-4 no-print"
       >
         <button
           type="button"
@@ -745,7 +790,20 @@ export function App() {
           }`}
         >
           <Printer className="w-4 h-4" />
-          <span>Studio Cetak ({selectedInvoiceIds.length})</span>
+          <span>Cetak ({selectedInvoiceIds.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('online')}
+          className={`min-h-[54px] flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+            activeTab === 'online'
+              ? 'text-[#FFFFFF]'
+              : 'text-[#F5F5F7]/55'
+          }`}
+        >
+          <Send className="w-4 h-4" />
+          <span>TF Online</span>
         </button>
 
         <button

@@ -7,11 +7,18 @@
  * - Proxy Anti-SSRF Google Apps Script + Pembacaan Langsung Google Sheets (/api/sheets-proxy)
  */
 
+import {
+  analyzeSegariDocumentsWithGemini,
+  SEGARI_AI_MODEL,
+  type AnalyzeFileInput,
+} from './segariAiAnalyzer';
+
 export interface ApiEnv {
   AR_ADMIN_PASSCODE?: string;
   SHEETS_WEBAPP_URL?: string;
   SHEETS_SPREADSHEET_ID?: string;
   SHEETS_SECRET_KEY?: string;
+  GEMINI_API_KEY?: string;
 }
 
 const DEFAULT_FALLBACK_SPREADSHEET_ID =
@@ -19,7 +26,6 @@ const DEFAULT_FALLBACK_SPREADSHEET_ID =
 
 const ALLOWED_SCRIPT_HOSTS = new Set([
   'script.google.com',
-  'script.googleusercontent.com',
   'docs.google.com',
 ]);
 
@@ -61,7 +67,43 @@ function extractSpreadsheetId(input: string): string {
   return '';
 }
 
-function validateGoogleEndpointUrl(rawUrl: string): {
+const OUTBOUND_FETCH_TIMEOUT_MS = 20_000;
+const MAX_ANALYZE_BODY_BYTES = 12 * 1024 * 1024; // 12 MB (selaras dengan server.ts)
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = OUTBOUND_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(
+        `Koneksi ke server Google melebihi batas waktu (${Math.round(
+          timeoutMs / 1000
+        )} detik). Silakan coba lagi.`
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAllowedGoogleRedirectHost(host: string): boolean {
+  return (
+    host === 'script.googleusercontent.com' ||
+    /^doc-[a-z0-9-]+\.googleusercontent\.com$/i.test(host)
+  );
+}
+
+function validateGoogleEndpointUrl(
+  rawUrl: string,
+  allowRedirectHost = false
+): {
   allowed: boolean;
   isLibraryUrl?: boolean;
   isSpreadsheetUrl?: boolean;
@@ -77,7 +119,7 @@ function validateGoogleEndpointUrl(rawUrl: string): {
       };
     }
     const host = parsed.hostname.toLowerCase();
-    if (host.endsWith('.googleusercontent.com')) {
+    if (allowRedirectHost && isAllowedGoogleRedirectHost(host)) {
       return { allowed: true };
     }
     if (!ALLOWED_SCRIPT_HOSTS.has(host)) {
@@ -211,7 +253,7 @@ async function fetchSpreadsheetTabs(
   const htmlUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
     spreadsheetId
   )}/htmlview`;
-  const resp = await fetch(htmlUrl);
+  const resp = await fetchWithTimeout(htmlUrl);
   if (!resp.ok) {
     throw new Error(`Gagal membuka Google Sheets (HTTP ${resp.status}).`);
   }
@@ -325,7 +367,7 @@ async function fetchFromSpreadsheetDirect(
           'Copy of JADWAL TUKAR FAKTUR'
         )}`;
 
-    const resp = await fetch(csvUrl);
+    const resp = await fetchWithTimeout(csvUrl);
     if (!resp.ok) return { ok: true, customers: [] };
     const csvText = await resp.text();
     const data = parseCsvRows(csvText);
@@ -361,7 +403,7 @@ async function fetchFromSpreadsheetDirect(
           spreadsheetId
         )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
 
-    const resp = await fetch(csvUrl);
+    const resp = await fetchWithTimeout(csvUrl);
     if (!resp.ok) {
       return {
         ok: false,
@@ -733,7 +775,7 @@ export async function handleApiRequest(
       let currentBody: string | undefined = postBodyStr;
 
       for (let hop = 0; hop < 4; hop++) {
-        const hopCheck = validateGoogleEndpointUrl(currentUrl);
+        const hopCheck = validateGoogleEndpointUrl(currentUrl, hop > 0);
         if (!hopCheck.allowed) {
           if (
             currentUrl.includes('accounts.google.com') ||
@@ -749,7 +791,7 @@ export async function handleApiRequest(
           };
         }
 
-        const resp = await fetch(currentUrl, {
+        const resp = await fetchWithTimeout(currentUrl, {
           method: currentMethod,
           redirect: 'manual',
           headers:
@@ -956,6 +998,88 @@ export async function handleApiRequest(
         502
       );
     }
+  }
+
+  // 7. GET /api/segari/ai-status
+  if (path === '/api/segari/ai-status' && method === 'GET') {
+    const hasKey = Boolean((env.GEMINI_API_KEY || '').trim());
+    return jsonResponse({
+      ok: true,
+      aiAvailable: hasKey,
+      model: SEGARI_AI_MODEL,
+    });
+  }
+
+  // 8. POST /api/segari/analyze
+  if (path === '/api/segari/analyze' && method === 'POST') {
+    const contentLengthHeader = Number(request.headers.get('content-length') || '0');
+    if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_ANALYZE_BODY_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'PAYLOAD_TOO_LARGE',
+          error:
+            'Ukuran data yang dikirim melebihi batas maksimum server (12 MB). Kurangi jumlah file dalam satu batch lalu coba lagi.',
+        },
+        413
+      );
+    }
+
+    let rawBody = '';
+    try {
+      rawBody = await request.text();
+    } catch {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'INVALID_JSON_PAYLOAD',
+          error: 'Gagal membaca isi permintaan analisis dokumen.',
+        },
+        400
+      );
+    }
+
+    if (new TextEncoder().encode(rawBody).byteLength > MAX_ANALYZE_BODY_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'PAYLOAD_TOO_LARGE',
+          error:
+            'Ukuran data yang dikirim melebihi batas maksimum server (12 MB). Kurangi jumlah file dalam satu batch lalu coba lagi.',
+        },
+        413
+      );
+    }
+
+    let body: { files?: AnalyzeFileInput[] } = {};
+    try {
+      body = rawBody.trim() ? (JSON.parse(rawBody) as { files?: AnalyzeFileInput[] }) : {};
+    } catch {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'INVALID_JSON_PAYLOAD',
+          error: 'Format JSON permintaan tidak valid.',
+        },
+        400
+      );
+    }
+
+    const result = await analyzeSegariDocumentsWithGemini(
+      Array.isArray(body.files) ? body.files : [],
+      (env.GEMINI_API_KEY || '').trim()
+    );
+    const status = result.ok
+      ? 200
+      : result.code === 'AI_NOT_CONFIGURED'
+      ? 503
+      : result.code === 'EMPTY_FILES' ||
+        result.code === 'TOO_MANY_FILES' ||
+        result.code === 'INVALID_FILE_PAYLOAD' ||
+        result.code === 'PAYLOAD_TOO_LARGE'
+      ? 400
+      : 502;
+    return jsonResponse(result, status);
   }
 
   return jsonResponse({ ok: false, error: 'Endpoint API tidak ditemukan.' }, 404);

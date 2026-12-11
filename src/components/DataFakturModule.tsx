@@ -12,6 +12,7 @@ import {
   X,
   CheckCircle2,
   Clock,
+  Send,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -47,8 +48,9 @@ interface DataFakturModuleProps {
     sheetUpdates: SheetWriteBackUpdate[]
   ) => void;
   onSendToPrint: (invoiceIds: string[]) => void;
+  onSendToOnlineTF?: (invoice: InvoiceRecord) => void;
   onSelectInvoice: (inv: InvoiceRecord) => void;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 type PrintFilterStatus = 'ALL' | 'BELUM_KWITANSI' | 'SUDAH_CETAK';
@@ -65,6 +67,7 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
   onAddInvoices,
   onUpdateInvoicesAndWriteBack,
   onSendToPrint,
+  onSendToOnlineTF,
   onSelectInvoice,
   onNotify,
 }) => {
@@ -796,20 +799,43 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
 
                       {/* Hasil / Status */}
                       <td className="py-3.5 px-4">
-                        <div
-                          className={`font-semibold ${
-                            inv.status === 'Berhasil TF'
-                              ? 'text-[#0066CC]'
-                              : 'text-[#1D1D1F]'
-                          }`}
-                        >
-                          {inv.status}
-                        </div>
-                        {(inv.alasanPending || inv.catatan) && (
-                          <div className="text-[11px] text-[#1D1D1F]/60 max-w-[180px] truncate">
-                            {inv.alasanPending || inv.catatan}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div
+                              className={`font-semibold ${
+                                inv.status === 'Berhasil TF'
+                                  ? 'text-[#0066CC]'
+                                  : 'text-[#1D1D1F]'
+                              }`}
+                            >
+                              {inv.status}
+                            </div>
+                            {(inv.alasanPending || inv.catatan) && (
+                              <div className="text-[11px] text-[#1D1D1F]/60 max-w-[160px] truncate">
+                                {inv.alasanPending || inv.catatan}
+                              </div>
+                            )}
                           </div>
-                        )}
+                          {onSendToOnlineTF && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSendToOnlineTF(inv);
+                              }}
+                              title="Proses Tukar Faktur Online"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 cursor-pointer transition-all ${
+                                cust?.metodeTF === 'TF Online' ||
+                                /SAYUR|SEGARI/i.test(inv.namaPelanggan)
+                                  ? 'bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 shadow-2xs'
+                                  : 'bg-[#F5F5F7] text-[#1D1D1F]/75 border border-[#1D1D1F]/[0.12] hover:bg-[#1D1D1F] hover:text-[#FFFFFF]'
+                              }`}
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>TF Online</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -964,14 +990,27 @@ export const DataFakturModule: React.FC<DataFakturModuleProps> = ({
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onSendToPrint([inv.id])}
-                    className="px-3.5 py-1.5 min-h-[34px] rounded-full bg-[#1D1D1F] hover:bg-[#1D1D1F]/90 text-[#FFFFFF] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <Printer className="w-3 h-3" />
-                    <span>Cetak</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onSendToOnlineTF && (
+                      <button
+                        type="button"
+                        onClick={() => onSendToOnlineTF(inv)}
+                        title="Proses Tukar Faktur Online"
+                        className="px-3 py-1.5 min-h-[34px] rounded-full bg-[#0066CC] hover:bg-[#0066CC]/90 text-[#FFFFFF] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>TF Online</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSendToPrint([inv.id])}
+                      className="px-3.5 py-1.5 min-h-[34px] rounded-full bg-[#1D1D1F] hover:bg-[#1D1D1F]/90 text-[#FFFFFF] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all"
+                    >
+                      <Printer className="w-3 h-3" />
+                      <span>Cetak</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

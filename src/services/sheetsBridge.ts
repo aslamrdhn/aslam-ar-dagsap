@@ -268,7 +268,7 @@ export function parseSheetStatus(raw: unknown, hasTanggalDibawa = false): Status
   if (/\b(tunggu tt|tt balik)\b/i.test(stStr)) {
     return 'Tunggu TT Balik';
   }
-  if (/\b(online)\b/i.test(stStr)) {
+  if (/\b(online|email|e-mail|portal)\b/i.test(stStr)) {
     return 'Proses Online';
   }
   if (/\b(dibawa|jalan)\b/i.test(stStr) || hasTanggalDibawa) {
@@ -587,6 +587,15 @@ export async function fetchServerAuthStatus(): Promise<ServerAuthStatus> {
   }
 }
 
+function safeParseJsonResponse(rawText: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveServerSheetsConfig(params: {
   webAppUrl?: string;
   secretKey?: string;
@@ -598,14 +607,24 @@ export async function saveServerSheetsConfig(params: {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    const json = await res.json();
+    const rawText = await res.text();
+    const json = safeParseJsonResponse(rawText);
+    if (!json) {
+      return {
+        ok: false,
+        message: `Server mengembalikan respons non-JSON (HTTP ${res.status}). Periksa koneksi atau coba beberapa saat lagi.`,
+      };
+    }
     if (!res.ok || !json.ok) {
-      return { ok: false, message: json.error || 'Gagal menyimpan konfigurasi di server.' };
+      return {
+        ok: false,
+        message: String(json.error || 'Gagal menyimpan konfigurasi di server.'),
+      };
     }
     return {
       ok: true,
-      message: json.message || 'Konfigurasi Google Sheets disimpan di server.',
-      maskedUrl: json.maskedUrl,
+      message: String(json.message || 'Konfigurasi Google Sheets disimpan di server.'),
+      maskedUrl: typeof json.maskedUrl === 'string' ? json.maskedUrl : undefined,
     };
   } catch (err) {
     return {
@@ -641,19 +660,32 @@ async function callServerSheetsProxy(payload: {
       body: JSON.stringify(payload),
     });
 
-    const json = await res.json();
+    const rawText = await res.text();
+    const json = safeParseJsonResponse(rawText);
+    if (!json) {
+      return {
+        ok: false,
+        errorType: 'HTML_ERROR_RESPONSE',
+        httpStatus: res.status,
+        error: `Server proxy mengembalikan respons non-JSON (HTTP ${res.status}). Silakan coba lagi sebentar lagi.`,
+      };
+    }
+
     if (res.status === 401 || json.errorType === 'UNAUTHORIZED_SESSION') {
       return {
         ok: false,
         errorType: 'UNAUTHORIZED_SESSION',
         httpStatus: 401,
-        error: json.error || 'Silakan login sebagai Admin terlebih dahulu.',
+        error: String(json.error || 'Silakan login sebagai Admin terlebih dahulu.'),
       };
     }
 
     if (!res.ok || !json.ok) {
       const errStr = String(json.error || 'Terjadi kesalahan pada Google Apps Script.');
-      let errType: DiagnosisErrorType = json.errorType || 'HTML_ERROR_RESPONSE';
+      let errType: DiagnosisErrorType =
+        (typeof json.errorType === 'string'
+          ? (json.errorType as DiagnosisErrorType)
+          : undefined) || 'HTML_ERROR_RESPONSE';
       if (/unauthorized|key|secret|token/i.test(errStr)) {
         errType = 'SECRET_KEY_MISMATCH';
       } else if (/null|getActiveSpreadsheet|belum terikat/i.test(errStr)) {
@@ -662,16 +694,23 @@ async function callServerSheetsProxy(payload: {
       return {
         ok: false,
         errorType: errType,
-        httpStatus: json.httpStatus || res.status,
+        httpStatus:
+          typeof json.httpStatus === 'number' ? json.httpStatus : res.status,
         error: errStr,
-        data: json.data,
+        data:
+          json.data && typeof json.data === 'object'
+            ? (json.data as Record<string, unknown>)
+            : undefined,
       };
     }
 
     return {
       ok: true,
       errorType: 'NONE',
-      data: json.data,
+      data:
+        json.data && typeof json.data === 'object'
+          ? (json.data as Record<string, unknown>)
+          : undefined,
     };
   } catch (err) {
     return {
