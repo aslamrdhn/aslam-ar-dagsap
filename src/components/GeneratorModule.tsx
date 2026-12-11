@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Printer,
   FileCode,
@@ -159,6 +159,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   );
   const [showCalibrator, setShowCalibrator] = useState(false);
   const [isSavingPrint, setIsSavingPrint] = useState(false);
+
+  // State & ref untuk Cetak Satu per Satu (Kwitansi / Tanda Terima individual)
+  const docCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [printedSingleDocIds, setPrintedSingleDocIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [selectedSingleKwId, setSelectedSingleKwId] = useState<string>('');
 
   // Inline nominal editing state inside Left Panel
   const [editingNominalId, setEditingNominalId] = useState<string | null>(null);
@@ -506,6 +513,43 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     kwitansiGroups,
   ]);
 
+  const orderedKwitansiItems = useMemo(
+    () =>
+      orderedPrintItems.filter(
+        (item): item is Extract<OrderedPrintDocItem, { kind: 'KW' }> =>
+          item.kind === 'KW'
+      ),
+    [orderedPrintItems]
+  );
+
+  useEffect(() => {
+    if (orderedKwitansiItems.length === 0) {
+      setSelectedSingleKwId('');
+      return;
+    }
+    if (!orderedKwitansiItems.some((k) => k.id === selectedSingleKwId)) {
+      const firstUnprinted = orderedKwitansiItems.find(
+        (k) => !printedSingleDocIds[k.id]
+      );
+      setSelectedSingleKwId(
+        firstUnprinted ? firstUnprinted.id : orderedKwitansiItems[0].id
+      );
+    }
+  }, [orderedKwitansiItems, selectedSingleKwId, printedSingleDocIds]);
+
+  const clearSinglePrintClasses = () => {
+    document.body.classList.remove('is-printing-single-doc');
+    Object.values(docCardRefs.current).forEach((el) => {
+      el?.classList.remove('print-single-target');
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      clearSinglePrintClasses();
+    };
+  }, []);
+
   // Combined ESC/P 80-col preview string (mengikuti urutan cetak aktif)
   const escpPreviewText = useMemo(() => {
     const pages: string[] = [];
@@ -745,6 +789,171 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     }
   };
 
+  const issueAndLockSingleItem = async (item: OrderedPrintDocItem) => {
+    setIsSavingPrint(true);
+    try {
+      const newLockedMap: Record<string, string> = { ...lockedNumbersMap };
+      let finalKwCounter = settings.counterKwitansi;
+      let finalTTCounter = settings.counterTT;
+
+      const sheetUpdates: SheetWriteBackUpdate[] = [];
+      const updatedInvoices: InvoiceRecord[] = [];
+
+      if (item.kind === 'KW') {
+        const kw = item.kw;
+        const lockKey = kw.id.startsWith('KW-G-')
+          ? `KW_G_${kw.namaPelanggan}`
+          : `KW_P_${kw.id.replace('KW-P-', '')}`;
+        const needsNewKw =
+          newKwKeysToIssue.includes(lockKey) && !lockedNumbersMap[lockKey];
+
+        if (needsNewKw) {
+          if (isConnectedToSheets) {
+            const atomicRes = await issueNumbersFromSheets(1, 0);
+            if (atomicRes.ok && atomicRes.counterKwitansi !== undefined) {
+              finalKwCounter = Math.max(
+                finalKwCounter,
+                atomicRes.counterKwitansi
+              );
+            } else {
+              finalKwCounter = Math.max(
+                finalKwCounter,
+                settings.counterKwitansi + 1
+              );
+            }
+          } else {
+            finalKwCounter = Math.max(
+              finalKwCounter,
+              settings.counterKwitansi + 1
+            );
+          }
+        }
+
+        newLockedMap[lockKey] = kw.noKwitansi;
+        setLockedNumbersMap(newLockedMap);
+
+        kw.invoices.forEach((inv) => {
+          const updatedInv: InvoiceRecord = {
+            ...inv,
+            noKwitansi: kw.noKwitansi,
+            tanggalDibawa: inv.tanggalDibawa || tanggalCetak,
+          };
+          updatedInvoices.push(updatedInv);
+          sheetUpdates.push({
+            rowIndex: inv.rowIndex,
+            sheetName: inv.sheetName,
+            noFaktur: inv.noFaktur,
+            noKwitansi: kw.noKwitansi,
+            noTandaTerima: inv.noTandaTerima,
+            nominal: inv.nominal,
+            tanggalDibawa: updatedInv.tanggalDibawa,
+          });
+        });
+      } else {
+        const tt = item.tt;
+        const lockKey = `TT_CUST_${tt.namaPelanggan}`;
+        const needsNewTT =
+          newTTKeysToIssue.includes(lockKey) && !lockedNumbersMap[lockKey];
+
+        if (needsNewTT) {
+          if (isConnectedToSheets) {
+            const atomicRes = await issueNumbersFromSheets(0, 1);
+            if (atomicRes.ok && atomicRes.counterTT !== undefined) {
+              finalTTCounter = Math.max(finalTTCounter, atomicRes.counterTT);
+            } else {
+              finalTTCounter = Math.max(
+                finalTTCounter,
+                settings.counterTT + 1
+              );
+            }
+          } else {
+            finalTTCounter = Math.max(finalTTCounter, settings.counterTT + 1);
+          }
+        }
+
+        newLockedMap[lockKey] = tt.noTandaTerima;
+        setLockedNumbersMap(newLockedMap);
+
+        tt.invoices.forEach((inv) => {
+          const updatedInv: InvoiceRecord = {
+            ...inv,
+            noTandaTerima: tt.noTandaTerima,
+            tanggalDibawa: inv.tanggalDibawa || tanggalCetak,
+          };
+          updatedInvoices.push(updatedInv);
+          sheetUpdates.push({
+            rowIndex: inv.rowIndex,
+            sheetName: inv.sheetName,
+            noFaktur: inv.noFaktur,
+            noKwitansi: inv.noKwitansi,
+            noTandaTerima: tt.noTandaTerima,
+            nominal: inv.nominal,
+            tanggalDibawa: updatedInv.tanggalDibawa,
+          });
+        });
+      }
+
+      const nextSettings: AppSettings = {
+        ...settings,
+        counterKwitansi: finalKwCounter,
+        counterTT: finalTTCounter,
+      };
+
+      await onCommitPrintNumbersAndWriteBack(
+        updatedInvoices,
+        nextSettings,
+        sheetUpdates
+      );
+    } finally {
+      setIsSavingPrint(false);
+    }
+  };
+
+  const handlePrintSingleDocument = (item: OrderedPrintDocItem) => {
+    const targetEl = docCardRefs.current[item.id];
+    if (!targetEl) {
+      onNotify('Dokumen belum siap untuk dicetak');
+      return;
+    }
+
+    clearSinglePrintClasses();
+    document.body.classList.add('is-printing-single-doc');
+    targetEl.classList.add('print-single-target');
+
+    const cleanup = () => {
+      clearSinglePrintClasses();
+    };
+    window.addEventListener('afterprint', cleanup, { once: true });
+
+    try {
+      window.focus();
+      window.print();
+    } catch (err) {
+      console.error('Gagal membuka dialog printer untuk cetak 1 dokumen:', err);
+      cleanup();
+    }
+
+    setPrintedSingleDocIds((prev) => {
+      const next = { ...prev, [item.id]: true };
+      if (item.kind === 'KW') {
+        const currentIdx = orderedKwitansiItems.findIndex(
+          (k) => k.id === item.id
+        );
+        const nextUnprinted =
+          orderedKwitansiItems
+            .slice(currentIdx + 1)
+            .find((k) => !next[k.id]) ||
+          orderedKwitansiItems.find((k) => !next[k.id]);
+        if (nextUnprinted) {
+          setSelectedSingleKwId(nextUnprinted.id);
+        }
+      }
+      return next;
+    });
+
+    void issueAndLockSingleItem(item);
+  };
+
   const handlePrintAndSave = () => {
     if (selectedInvoices.length === 0) {
       onNotify('Pilih minimal 1 faktur untuk dicetak');
@@ -754,6 +963,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       onNotify('Tidak ada dokumen aktif pada filter urutan cetak saat ini');
       return;
     }
+    // Pastikan mode cetak 1-dokumen dibersihkan sebelum cetak massal seluruh antrean
+    clearSinglePrintClasses();
     // Panggil window.print() secara SINKRON langsung di dalam event klik user
     // agar browser (Chrome/Edge) tidak memblokir dialog printer karena hilangnya user gesture setelah await fetch
     try {
@@ -1747,6 +1958,86 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             </div>
           )}
 
+          {/* BAR CETAK KWITANSI SATU PER SATU (Hanya tampil saat ada Kwitansi pada tab LX-300+II) */}
+          {activeOutputTab === 'dotmatrix' && orderedKwitansiItems.length > 0 && (
+            <div className="bg-[#FFFFFF] rounded-2xl border border-[#1D1D1F]/[0.14] px-4 py-3 flex flex-wrap items-center justify-between gap-3 no-print shadow-[0_2px_10px_rgba(29,29,31,0.03)]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-[#0066CC]/10 text-[#0066CC] flex items-center justify-center shrink-0">
+                  <Printer className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-[#1D1D1F] leading-tight">
+                    Cetak Kwitansi Satu per Satu
+                  </div>
+                  <div className="text-[11px] text-[#1D1D1F]/60">
+                    {
+                      orderedKwitansiItems.filter(
+                        (k) => printedSingleDocIds[k.id]
+                      ).length
+                    }{' '}
+                    dari {orderedKwitansiItems.length} kwitansi sudah dicetak
+                    satuan
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Pilih Kwitansi untuk dicetak satuan"
+                  value={selectedSingleKwId}
+                  onChange={(e) => setSelectedSingleKwId(e.target.value)}
+                  className="max-w-[320px] px-3 py-1.5 rounded-xl text-xs font-medium bg-[#F5F5F7] border border-[#1D1D1F]/[0.14] text-[#1D1D1F] focus:outline-none focus:border-[#0066CC] cursor-pointer"
+                >
+                  {orderedKwitansiItems.map((kwItem, idx) => {
+                    const isDone = Boolean(printedSingleDocIds[kwItem.id]);
+                    return (
+                      <option key={kwItem.id} value={kwItem.id}>
+                        {isDone ? '✓ ' : ''}#{idx + 1} · {kwItem.kw.noKwitansi}{' '}
+                        · {kwItem.kw.namaPelanggan} (
+                        {formatRupiah(kwItem.kw.totalNominal)})
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = orderedKwitansiItems.find(
+                      (k) => k.id === selectedSingleKwId
+                    );
+                    if (target) {
+                      handlePrintSingleDocument(target);
+                    }
+                  }}
+                  disabled={!selectedSingleKwId}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#1D1D1F] text-[#FFFFFF] hover:bg-[#1D1D1F]/90 disabled:opacity-40 cursor-pointer transition-all"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak 1 Kwitansi Ini</span>
+                </button>
+
+                {orderedKwitansiItems.some(
+                  (k) => printedSingleDocIds[k.id]
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrintedSingleDocIds({});
+                      if (orderedKwitansiItems[0]) {
+                        setSelectedSingleKwId(orderedKwitansiItems[0].id);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-full text-[11px] font-medium bg-[#F5F5F7] border border-[#1D1D1F]/[0.12] text-[#1D1D1F]/70 hover:text-[#1D1D1F] cursor-pointer"
+                    title="Reset tanda sudah dicetak"
+                  >
+                    Reset Tanda
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* TAB 1: DOT-MATRIX BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
           <div
             style={
@@ -1777,10 +2068,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 item.posisiLembar === 'ATAS'
                   ? 'print-tear-guide-line'
                   : '';
+              const isAlreadyPrintedSingle = Boolean(
+                printedSingleDocIds[item.id]
+              );
 
               const sheetPositionBanner = (
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-dashed border-[#1D1D1F]/15 text-[11px] font-sans">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold tracking-tight ${
                         item.posisiLembar === 'ATAS'
@@ -1796,8 +2090,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         ? `Tanda Terima (${item.tt.noTandaTerima})`
                         : `Kwitansi (${item.kw.noKwitansi})`}
                     </span>
+                    {isAlreadyPrintedSingle && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0066CC]/10 text-[#0066CC] font-semibold text-[10.5px]">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Sudah Dicetak
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2 text-[#1D1D1F]/65 font-medium">
+                  <div className="flex flex-wrap items-center gap-2 text-[#1D1D1F]/65 font-medium">
                     <span>
                       {item.kind === 'TT'
                         ? item.tt.namaPelanggan
@@ -1809,6 +2109,31 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           Bawah Kosong · Ganti Lembar Berikutnya
                         </span>
                       )}
+                    <button
+                      type="button"
+                      onClick={() => handlePrintSingleDocument(item)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                        item.kind === 'KW'
+                          ? 'bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 shadow-2xs'
+                          : 'bg-[#F5F5F7] text-[#1D1D1F] border border-[#1D1D1F]/15 hover:bg-[#1D1D1F]/[0.08]'
+                      }`}
+                      title={
+                        item.kind === 'KW'
+                          ? 'Cetak hanya 1 Kwitansi ini saja (tanpa dokumen lain)'
+                          : 'Cetak hanya 1 halaman Tanda Terima ini saja'
+                      }
+                    >
+                      <Printer className="w-3 h-3" />
+                      <span>
+                        {item.kind === 'KW'
+                          ? isAlreadyPrintedSingle
+                            ? 'Cetak Ulang Kwitansi Ini'
+                            : 'Cetak Kwitansi Ini'
+                          : isAlreadyPrintedSingle
+                          ? 'Cetak Ulang TT Ini'
+                          : 'Cetak TT Ini'}
+                      </span>
+                    </button>
                   </div>
                 </div>
               );
@@ -1818,6 +2143,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 return (
                   <div
                     key={tt.id}
+                    ref={(el) => {
+                      docCardRefs.current[item.id] = el;
+                    }}
                     style={{
                       paddingTop: `${Math.max(
                         0,
@@ -1986,6 +2314,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 return (
                   <div
                     key={kw.id}
+                    ref={(el) => {
+                      docCardRefs.current[item.id] = el;
+                    }}
                     style={{
                       paddingTop: `${Math.max(
                         0,
@@ -2127,6 +2458,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               return (
                 <div
                   key={kw.id}
+                  ref={(el) => {
+                    docCardRefs.current[item.id] = el;
+                  }}
                   style={{
                     paddingTop: `${Math.max(
                       0,

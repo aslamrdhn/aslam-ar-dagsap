@@ -35,7 +35,7 @@
   font-weight: 400;
 }
 
-.tanda-terima-sheet * {
+.tanda-terima-sheet *:not(.no-print):not(.no-print *) {
   color: #000000 !important;
   border-color: #000000 !important;
   font-weight: 400 !important;
@@ -160,6 +160,18 @@
   .print-sheet-half:last-child {
     break-after: auto !important;
     page-break-after: auto !important;
+  }
+
+  /* Mode Cetak Satu per Satu (hanya mencetak 1 dokumen yang diklik user) */
+  body.is-printing-single-doc .print-sheet-half:not(.print-single-target) {
+    display: none !important;
+  }
+
+  body.is-printing-single-doc .print-sheet-half.print-single-target {
+    display: block !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
+    border-bottom: 0 !important;
   }
 
   .print-sheet-half table th,
