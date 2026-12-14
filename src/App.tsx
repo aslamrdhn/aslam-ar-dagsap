@@ -527,20 +527,20 @@ export function App() {
       <header className="bg-[#1D1D1F]/95 backdrop-blur-2xl saturate-180 text-[#FFFFFF] border-b border-[#FFFFFF]/10 sticky top-0 z-30 no-print">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
           {/* ZONE 1 (LEFT): Brand Identity */}
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-[9px] bg-[#F5F5F7] text-[#1D1D1F] flex items-center justify-center font-bold text-[11px] tracking-tight shrink-0 select-none">
-              DEE
+          <div
+            className="flex items-center gap-3 min-w-0"
+            title="Suaslam Ramadhan — Receivable & Collection"
+          >
+            <div className="w-8 h-8 rounded-[9px] bg-[#F5F5F7] text-[#1D1D1F] flex items-center justify-center font-bold text-[11.5px] tracking-tight shrink-0 select-none shadow-2xs">
+              SR
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-[15px] tracking-[-0.02em] text-[#FFFFFF] truncate">
-                  Dagsap AR Hub
-                </span>
-                <span className="hidden sm:inline text-[#FFFFFF]/30">·</span>
-                <span className="hidden sm:inline text-[12px] font-medium text-[#F5F5F7]/65 truncate">
-                  PT. Dagsap Endura Eatore
-                </span>
-              </div>
+            <div className="min-w-0 flex flex-col justify-center">
+              <span className="font-semibold text-[14px] tracking-[-0.02em] text-[#FFFFFF] leading-tight truncate">
+                Suaslam Ramadhan
+              </span>
+              <span className="text-[10px] sm:text-[10.5px] font-medium tracking-[0.06em] uppercase text-[#F5F5F7]/70 leading-tight truncate">
+                Receivable &amp; Collection
+              </span>
             </div>
           </div>
 
