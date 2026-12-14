@@ -167,15 +167,16 @@
     page-break-after: auto !important;
   }
 
-  /* Tanda Terima > 5 faktur: otomatis 1 lembar utuh ukuran A4 (tidak terpotong-potong) */
+  /* Tanda Terima > 5 faktur: otomatis 1 lembar utuh ukuran A4 (tidak terpotong-potong, aman HP LaserJet Pro MFP M125a) */
   .print-sheet-full-a4 {
     page: a4-full-sheet;
     box-sizing: border-box !important;
-    width: 100% !important;
+    display: block !important;
+    width: 210mm !important;
     max-width: 100% !important;
     height: auto !important;
-    max-height: none !important;
-    overflow: visible !important;
+    max-height: 288mm !important;
+    overflow: hidden !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
@@ -184,8 +185,8 @@
     page-break-inside: avoid !important;
     break-after: auto !important;
     page-break-after: auto !important;
-    padding: 8mm 10mm !important;
-    margin: 0 !important;
+    padding: 6mm 8mm !important;
+    margin: 0 auto !important;
     position: relative !important;
   }
 
@@ -274,10 +275,26 @@
 
   .print-sheet-half table th,
   .print-sheet-half table td,
-  .print-sheet-full-a4 table th,
-  .print-sheet-full-a4 table td {
+  .print-sheet-full-a4.tt-density-normal table th,
+  .print-sheet-full-a4.tt-density-normal table td {
     padding-top: 2.5px !important;
     padding-bottom: 2.5px !important;
+  }
+
+  .print-sheet-full-a4.tt-density-compact table th,
+  .print-sheet-full-a4.tt-density-compact table td {
+    padding-top: 1.5px !important;
+    padding-bottom: 1.5px !important;
+    line-height: 1.18 !important;
+  }
+
+  .print-sheet-full-a4.tt-density-ultra table th,
+  .print-sheet-full-a4.tt-density-ultra table td,
+  .print-sheet-full-a4.tt-density-dual table th,
+  .print-sheet-full-a4.tt-density-dual table td {
+    padding-top: 0.75px !important;
+    padding-bottom: 0.75px !important;
+    line-height: 1.12 !important;
   }
 
   /* Manifest Kolektor multi-halaman */

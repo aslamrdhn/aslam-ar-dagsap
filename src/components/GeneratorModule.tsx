@@ -75,6 +75,7 @@ interface TandaTerimaGroupPreview {
   noTandaTerima: string;
   namaPelanggan: string;
   invoices: InvoiceRecord[];
+  startIndex: number;
   totalNominal: number;
   grandTotalNominal: number;
   tanggal: string;
@@ -274,9 +275,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     let runningTTCounter = settings.counterTT + 1;
     const prefix = settings.prefixKwitansi || 'KW/DEE';
 
-    // <= 5 faktur: 1/2 halaman (2 dokumen per lembar 11"); > 5 faktur: otomatis 1 lembar utuh kertas A4 (maks 24 baris/lembar)
+    // <= 5 faktur: 1/2 halaman (2 dokumen per lembar); > 5 faktur: otomatis 1 lembar utuh kertas A4 (adaptif hingga 96 faktur/lembar)
     const maxRowsHalfSheetTT = 5;
-    const maxRowsFullA4TT = 24;
+    const maxRowsFullA4TT = 96;
 
     customerGroups.forEach((cg) => {
       const customKet = keteranganOverrides[cg.namaPelanggan]?.trim();
@@ -285,7 +286,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         0
       );
 
-      // 1. Tanda Terima pagination (otomatis A4 utuh jika > 5 faktur)
+      // 1. Tanda Terima pagination (otomatis A4 utuh jika > 5 faktur, menyatu 1 lembar hingga 96 faktur)
       if (cg.includeTT) {
         const ttLockKey = `TT_CUST_${cg.namaPelanggan}`;
         const allHaveSameTT =
@@ -318,6 +319,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             noTandaTerima: noTT,
             namaPelanggan: cg.namaPelanggan,
             invoices: chunk,
+            startIndex: idx * chunkSize,
             totalNominal: chunk.reduce((s, inv) => s + inv.nominal, 0),
             grandTotalNominal: customerGrandTotal,
             tanggal: tanggalCetak,
@@ -537,6 +539,12 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   ]);
 
   const isA4StandardMode = settings.printerKalibrasi.ukuranKertas === 'A4';
+  const allActiveSheetsAreFullA4 =
+    orderedPrintItems.length > 0 &&
+    orderedPrintItems.every(
+      (item) => item.kind === 'TT' && item.tt.isFullPageA4
+    );
+  const shouldUseA4RootPage = isA4StandardMode || allActiveSheetsAreFullA4;
 
   const physicalPrintSheets = useMemo(() => {
     const sheets: Array<{
@@ -2173,7 +2181,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           )}
 
           {/* TAB 1: BROWSER PRINT PREVIEW (Selalu terpasang di DOM agar window.print() sinkron selalu siap) */}
-          {isA4StandardMode && (
+          {shouldUseA4RootPage && (
             <style media="print">{`
               @page {
                 size: A4 portrait;
@@ -2311,7 +2319,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       }`}
                     >
                       {item.posisiLembar === 'UTUH_A4'
-                        ? `LEMBAR #${item.lembarKe} · KERTAS A4 UTUH (>5 Faktur)`
+                        ? `LEMBAR #${item.lembarKe} · KERTAS A4 UTUH (${
+                            item.kind === 'TT' ? item.tt.invoices.length : 0
+                          } Faktur · 1 Lembar)`
                         : `LEMBAR #${item.lembarKe} · BAGIAN ${
                             item.posisiLembar
                           } (${item.posisiLembar === 'ATAS' ? '1/2' : '2/2'})`}
@@ -2375,6 +2385,31 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
               if (item.kind === 'TT') {
                 const tt = item.tt;
+                const rowCount = tt.invoices.length;
+                const ttDensity: 'normal' | 'compact' | 'ultra' | 'dual' =
+                  !tt.isFullPageA4 || rowCount <= 22
+                    ? 'normal'
+                    : rowCount <= 36
+                    ? 'compact'
+                    : rowCount <= 52
+                    ? 'ultra'
+                    : 'dual';
+                const ttDensityClass = tt.isFullPageA4
+                  ? `tt-density-${ttDensity}`
+                  : '';
+                const isCompact = ttDensity === 'compact';
+                const isUltraOrDual =
+                  ttDensity === 'ultra' || ttDensity === 'dual';
+                const dualSplitIndex = Math.ceil(rowCount / 2);
+                const leftHalfInvoices =
+                  ttDensity === 'dual'
+                    ? tt.invoices.slice(0, dualSplitIndex)
+                    : tt.invoices;
+                const rightHalfInvoices =
+                  ttDensity === 'dual'
+                    ? tt.invoices.slice(dualSplitIndex)
+                    : [];
+
                 return (
                   <div
                     key={tt.id}
@@ -2384,49 +2419,87 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 10 : nestedInA4Pair ? 3 : 6) +
+                        (tt.isFullPageA4 ? 6 : nestedInA4Pair ? 3 : 6) +
                           settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 10 : nestedInA4Pair ? 2 : 8) +
+                        (tt.isFullPageA4 ? 8 : nestedInA4Pair ? 2 : 8) +
                           settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
                     className={`${cardFrameClass} tanda-terima-sheet ${
                       tt.isFullPageA4
-                        ? 'px-8 py-6 print-sheet-full-a4'
+                        ? `px-8 py-5 print-sheet-full-a4 ${ttDensityClass}`
                         : 'px-7 py-4 print-sheet-half'
                     } ${pageBreakClass} ${tearGuideClass}`}
                   >
                     {sheetPositionBanner}
                     <div className="bg-white text-black font-normal">
                       {/* HEADER TANDA TERIMA */}
-                      <div className="flex items-start justify-between border-b-[1.5px] border-black pb-1 mb-1.5">
+                      <div
+                        className={`flex items-start justify-between border-b-[1.5px] border-black ${
+                          isUltraOrDual
+                            ? 'pb-0.5 mb-1'
+                            : isCompact
+                            ? 'pb-1 mb-1'
+                            : 'pb-1 mb-1.5'
+                        }`}
+                      >
                         <div className="flex items-center gap-3">
                           {settings.printerKalibrasi.tampilkanLogoDotMatrix &&
                             settings.logoBase64 && (
                               <img
                                 src={settings.logoBase64}
                                 alt="Logo"
-                                className="h-9 w-auto object-contain"
+                                className={`${
+                                  isUltraOrDual
+                                    ? 'h-6'
+                                    : isCompact
+                                    ? 'h-7'
+                                    : 'h-9'
+                                } w-auto object-contain`}
                               />
                             )}
                           <div>
-                            <div className="text-[15px] font-normal tracking-wide uppercase leading-snug">
+                            <div
+                              className={`${
+                                isUltraOrDual
+                                  ? 'text-[12.5px]'
+                                  : isCompact
+                                  ? 'text-[13.5px]'
+                                  : 'text-[15px]'
+                              } font-normal tracking-wide uppercase leading-snug`}
+                            >
                               {settings.namaPerusahaan}
                             </div>
-                            <div className="text-[20px] font-normal tracking-wider uppercase leading-tight">
+                            <div
+                              className={`${
+                                isUltraOrDual
+                                  ? 'text-[15.5px]'
+                                  : isCompact
+                                  ? 'text-[17px]'
+                                  : 'text-[20px]'
+                              } font-normal tracking-wider uppercase leading-tight`}
+                            >
                               TANDA TERIMA
                             </div>
                           </div>
                         </div>
                         <div className="text-right font-normal">
-                          <div className="text-[15px] font-normal tracking-wide">
+                          <div
+                            className={`${
+                              isUltraOrDual
+                                ? 'text-[12.5px]'
+                                : isCompact
+                                ? 'text-[13.5px]'
+                                : 'text-[15px]'
+                            } font-normal tracking-wide`}
+                          >
                             No. TT : {tt.noTandaTerima}
                           </div>
                           {tt.totalHalaman > 1 && (
-                            <div className="text-[13px] font-normal mt-0.5">
+                            <div className="text-[12px] font-normal mt-0.5">
                               Hal : {tt.halamanKe} / {tt.totalHalaman}
                             </div>
                           )}
@@ -2434,9 +2507,21 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                       </div>
 
                       {/* INFORMASI PELANGGAN & PENGIRIM */}
-                      <div className="text-[14.5px] leading-snug space-y-0.5 mb-2 font-normal">
+                      <div
+                        className={`${
+                          isUltraOrDual
+                            ? 'text-[11.5px] leading-tight space-y-0 mb-1'
+                            : isCompact
+                            ? 'text-[12.5px] leading-tight space-y-0.5 mb-1.5'
+                            : 'text-[14.5px] leading-snug space-y-0.5 mb-2'
+                        } font-normal`}
+                      >
                         <div className="flex items-baseline">
-                          <span className="inline-block w-42 shrink-0 font-normal">
+                          <span
+                            className={`inline-block ${
+                              isUltraOrDual ? 'w-32' : 'w-42'
+                            } shrink-0 font-normal`}
+                          >
                             Telah Terima Dari
                           </span>
                           <span className="mr-2 font-normal">:</span>
@@ -2445,16 +2530,32 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                           </span>
                         </div>
                         <div className="flex items-baseline">
-                          <span className="inline-block w-42 shrink-0 font-normal">
+                          <span
+                            className={`inline-block ${
+                              isUltraOrDual ? 'w-32' : 'w-42'
+                            } shrink-0 font-normal`}
+                          >
                             Untuk Finance
                           </span>
                           <span className="mr-2 font-normal">:</span>
-                          <span className="font-normal text-[15px] uppercase">
+                          <span
+                            className={`font-normal uppercase ${
+                              isUltraOrDual
+                                ? 'text-[12px]'
+                                : isCompact
+                                ? 'text-[13px]'
+                                : 'text-[15px]'
+                            }`}
+                          >
                             {tt.namaPelanggan}
                           </span>
                         </div>
                         <div className="flex items-baseline">
-                          <span className="inline-block w-42 shrink-0 font-normal">
+                          <span
+                            className={`inline-block ${
+                              isUltraOrDual ? 'w-32' : 'w-42'
+                            } shrink-0 font-normal`}
+                          >
                             Keterangan
                           </span>
                           <span className="mr-2 font-normal">:</span>
@@ -2464,77 +2565,266 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         </div>
                       </div>
 
-                      {/* TABEL DAFTAR FAKTUR */}
-                      <table className="w-full border-collapse border-[1.5px] border-black text-[14.5px] mb-2 font-normal">
-                        <thead>
-                          <tr className="border-b-[1.5px] border-black font-normal text-[14.5px]">
-                            <th className="border-r-[1.5px] border-black px-2 py-1 text-center w-12 font-normal">
-                              No.
-                            </th>
-                            <th className="border-r-[1.5px] border-black px-2.5 py-1 text-center w-34 font-normal">
-                              Tgl
-                            </th>
-                            <th className="border-r-[1.5px] border-black px-2.5 py-1 text-left font-normal">
-                              No Faktur
-                            </th>
-                            <th className="px-2.5 py-1 text-right w-44 font-normal">
-                              Nilai Faktur
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {tt.invoices.map((inv, idx) => (
+                      {/* TABEL DAFTAR FAKTUR (Adaptif 1-Kolom atau 2-Kolom agar seluruh faktur menyatu 1 lembar A4 utuh) */}
+                      {ttDensity === 'dual' ? (
+                        <div className="mb-1.5">
+                          <div className="grid grid-cols-2 gap-2 items-start">
+                            {[
+                              { list: leftHalfInvoices, baseOffset: tt.startIndex },
+                              {
+                                list: rightHalfInvoices,
+                                baseOffset: tt.startIndex + dualSplitIndex,
+                              },
+                            ].map((col, colIdx) => (
+                              <table
+                                key={colIdx}
+                                className="w-full border-collapse border border-black text-[9.5px] leading-[1.12] font-normal"
+                              >
+                                <thead>
+                                  <tr className="border-b border-black font-normal">
+                                    <th className="border-r border-black px-1 py-0.5 text-center w-7 font-normal">
+                                      No.
+                                    </th>
+                                    <th className="border-r border-black px-1 py-0.5 text-center w-[66px] font-normal">
+                                      Tgl
+                                    </th>
+                                    <th className="border-r border-black px-1 py-0.5 text-left font-normal">
+                                      No Faktur
+                                    </th>
+                                    <th className="px-1 py-0.5 text-right w-[78px] font-normal">
+                                      Nilai Faktur
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {col.list.map((inv, idx) => (
+                                    <tr
+                                      key={inv.id}
+                                      className="border-b border-black font-normal"
+                                    >
+                                      <td className="border-r border-black px-1 py-0.5 text-center font-normal">
+                                        {col.baseOffset + idx + 1}.
+                                      </td>
+                                      <td className="border-r border-black px-1 py-0.5 text-center font-normal whitespace-nowrap">
+                                        {formatTanggalIndo(inv.tglFaktur)}
+                                      </td>
+                                      <td className="border-r border-black px-1 py-0.5 font-normal truncate">
+                                        {inv.noFaktur}
+                                      </td>
+                                      <td className="px-1 py-0.5 text-right font-normal tabular-nums whitespace-nowrap">
+                                        {formatRupiah(inv.nominal)}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ))}
+                          </div>
+                          <div className="border-x border-b border-black px-2 py-1 flex items-center justify-between text-[11.5px] font-normal">
+                            <span className="uppercase">
+                              {tt.totalHalaman > 1
+                                ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} (${tt.invoices.length} Faktur) :`
+                                : `TOTAL (${tt.invoices.length} Faktur) :`}
+                            </span>
+                            <span className="tabular-nums font-semibold">
+                              {formatRupiah(tt.totalNominal)}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <table
+                          className={`w-full border-collapse ${
+                            ttDensity === 'ultra'
+                              ? 'border border-black text-[10px] leading-[1.15] mb-1.5'
+                              : isCompact
+                              ? 'border border-black text-[11.5px] leading-[1.2] mb-1.5'
+                              : 'border-[1.5px] border-black text-[14.5px] mb-2'
+                          } font-normal`}
+                        >
+                          <thead>
                             <tr
-                              key={inv.id}
-                              className="border-b-[1.5px] border-black font-normal text-[15px]"
+                              className={`${
+                                ttDensity === 'normal'
+                                  ? 'border-b-[1.5px] text-[14.5px]'
+                                  : isCompact
+                                  ? 'border-b text-[11.5px]'
+                                  : 'border-b text-[10px]'
+                              } border-black font-normal`}
                             >
-                              <td className="border-r-[1.5px] border-black px-2 py-1 text-center font-normal">
-                                {idx + 1}.
+                              <th
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-r-[1.5px] px-2 py-1 w-12'
+                                    : 'border-r px-1.5 py-0.5 w-10'
+                                } border-black text-center font-normal`}
+                              >
+                                No.
+                              </th>
+                              <th
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-r-[1.5px] px-2.5 py-1 w-34'
+                                    : 'border-r px-2 py-0.5 w-28'
+                                } border-black text-center font-normal`}
+                              >
+                                Tgl
+                              </th>
+                              <th
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-r-[1.5px] px-2.5 py-1'
+                                    : 'border-r px-2 py-0.5'
+                                } border-black text-left font-normal`}
+                              >
+                                No Faktur
+                              </th>
+                              <th
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'px-2.5 py-1 w-44'
+                                    : 'px-2 py-0.5 w-36'
+                                } text-right font-normal`}
+                              >
+                                Nilai Faktur
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {tt.invoices.map((inv, idx) => (
+                              <tr
+                                key={inv.id}
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-b-[1.5px] text-[15px]'
+                                    : isCompact
+                                    ? 'border-b text-[11.5px]'
+                                    : 'border-b text-[10px]'
+                                } border-black font-normal`}
+                              >
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2 py-1'
+                                      : 'border-r px-1.5 py-0.5'
+                                  } border-black text-center font-normal`}
+                                >
+                                  {tt.startIndex + idx + 1}.
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2.5 py-1'
+                                      : 'border-r px-2 py-0.5'
+                                  } border-black text-center font-normal whitespace-nowrap`}
+                                >
+                                  {formatTanggalIndo(inv.tglFaktur)}
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2.5 py-1'
+                                      : 'border-r px-2 py-0.5'
+                                  } border-black font-normal tracking-wide`}
+                                >
+                                  {inv.noFaktur}
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'px-2.5 py-1'
+                                      : 'px-2 py-0.5'
+                                  } text-right font-normal tabular-nums whitespace-nowrap`}
+                                >
+                                  {formatRupiah(inv.nominal)}
+                                </td>
+                              </tr>
+                            ))}
+                            <tr
+                              className={`border-t-[1.5px] border-black font-normal ${
+                                ttDensity === 'normal'
+                                  ? 'text-[15.5px]'
+                                  : isCompact
+                                  ? 'text-[12.5px]'
+                                  : 'text-[11px]'
+                              }`}
+                            >
+                              <td
+                                colSpan={3}
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-r-[1.5px] px-2.5 py-1'
+                                    : 'border-r px-2 py-0.5'
+                                } border-black text-right font-normal uppercase`}
+                              >
+                                {tt.totalHalaman > 1
+                                  ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
+                                  : 'TOTAL :'}
                               </td>
-                              <td className="border-r-[1.5px] border-black px-2.5 py-1 text-center font-normal">
-                                {formatTanggalIndo(inv.tglFaktur)}
-                              </td>
-                              <td className="border-r-[1.5px] border-black px-2.5 py-1 font-normal tracking-wide">
-                                {inv.noFaktur}
-                              </td>
-                              <td className="px-2.5 py-1 text-right font-normal tabular-nums">
-                                {formatRupiah(inv.nominal)}
+                              <td
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'px-2.5 py-1 text-[15.5px]'
+                                    : isCompact
+                                    ? 'px-2 py-0.5 text-[12.5px]'
+                                    : 'px-2 py-0.5 text-[11px]'
+                                } text-right font-normal tabular-nums whitespace-nowrap`}
+                              >
+                                {formatRupiah(tt.totalNominal)}
                               </td>
                             </tr>
-                          ))}
-                          <tr className="border-t-[1.5px] border-black font-normal text-[15.5px]">
-                            <td
-                              colSpan={3}
-                              className="border-r-[1.5px] border-black px-2.5 py-1 text-right font-normal uppercase"
-                            >
-                              {tt.totalHalaman > 1
-                                ? `TOTAL HALAMAN ${tt.halamanKe}/${tt.totalHalaman} :`
-                                : 'TOTAL :'}
-                            </td>
-                            <td className="px-2.5 py-1 text-right font-normal tabular-nums text-[15.5px]">
-                              {formatRupiah(tt.totalNominal)}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
+                          </tbody>
+                        </table>
+                      )}
 
-                      {/* AREA TANDA TANGAN & CATATAN FOOTER (Ruang TTD & stempel lega ~1.6 cm tanpa melewati sobekan tengah) */}
-                      <div className="grid grid-cols-2 gap-10 text-[15px] font-normal mt-3 mb-1.5">
+                      {/* AREA TANDA TANGAN & CATATAN FOOTER */}
+                      <div
+                        className={`grid grid-cols-2 gap-10 font-normal ${
+                          isUltraOrDual
+                            ? 'text-[11.5px] mt-2 mb-1'
+                            : isCompact
+                            ? 'text-[12.5px] mt-2 mb-1'
+                            : 'text-[15px] mt-3 mb-1.5'
+                        }`}
+                      >
                         <div className="text-center">
                           <div className="font-normal">Menyerahkan,</div>
-                          <div className="mt-14 font-normal tracking-wider text-[14.5px]">
+                          <div
+                            className={`${
+                              isUltraOrDual
+                                ? 'mt-7 text-[11px]'
+                                : isCompact
+                                ? 'mt-9 text-[12px]'
+                                : 'mt-14 text-[14.5px]'
+                            } font-normal tracking-wider`}
+                          >
                             ( ............................................ )
                           </div>
                         </div>
                         <div className="text-center">
                           <div className="font-normal">Penerima,</div>
-                          <div className="mt-14 font-normal tracking-wider text-[14.5px]">
+                          <div
+                            className={`${
+                              isUltraOrDual
+                                ? 'mt-7 text-[11px]'
+                                : isCompact
+                                ? 'mt-9 text-[12px]'
+                                : 'mt-14 text-[14.5px]'
+                            } font-normal tracking-wider`}
+                          >
                             ( ............................................ )
                           </div>
                         </div>
                       </div>
 
-                      <div className="pt-1.5 border-t-[1.5px] border-black text-[12.5px] flex justify-between">
+                      <div
+                        className={`pt-1 border-t-[1.5px] border-black ${
+                          isUltraOrDual
+                            ? 'text-[10px]'
+                            : isCompact
+                            ? 'text-[11px]'
+                            : 'text-[12.5px]'
+                        } flex justify-between`}
+                      >
                         <span className="font-normal italic">
                           Note : Tanda terima harap di / E-mail :{' '}
                           {settings.emailFooterTT}
