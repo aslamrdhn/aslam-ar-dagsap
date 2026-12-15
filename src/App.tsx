@@ -187,7 +187,10 @@ export function App() {
             penandatanganKwitansi: migratedPenandatangan,
             rekeningBankKwitansi:
               typeof parsed.rekeningBankKwitansi === 'string'
-                ? parsed.rekeningBankKwitansi
+                ? parsed.rekeningBankKwitansi.trim().toUpperCase() ===
+                  'BCA 566-042-9800 A/N PT. DAGSAP ENDURA EATORE'
+                  ? DEFAULT_SETTINGS.rekeningBankKwitansi
+                  : parsed.rekeningBankKwitansi
                 : DEFAULT_SETTINGS.rekeningBankKwitansi,
             printerKalibrasi: {
               ...DEFAULT_SETTINGS.printerKalibrasi,
