@@ -293,7 +293,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
     let runningKwCounter = settings.counterKwitansi + 1;
     let runningTTCounter = settings.counterTT + 1;
-    const prefix = settings.prefixKwitansi || 'KW/DEE';
+    const prefix = settings.prefixKwitansi.trim() || 'KW';
 
     // <= 5 faktur: 1/2 halaman (2 dokumen per lembar); > 5 faktur: otomatis 1 lembar utuh kertas A4 (adaptif hingga 96 faktur/lembar)
     const maxRowsHalfSheetTT = 5;
@@ -706,7 +706,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       const activeKwKeysToIssue = shouldLockKw ? newKwKeysToIssue : [];
       const activeTTKeysToIssue = shouldLockTT ? newTTKeysToIssue : [];
 
-      const prefix = settings.prefixKwitansi || 'KW/DEE';
+      const prefix = settings.prefixKwitansi.trim() || 'KW';
       const newLockedMap: Record<string, string> = { ...lockedNumbersMap };
       let finalKwCounter = shouldLockKw
         ? Math.max(settings.counterKwitansi, nextKwCounterAfterPrint)
@@ -1963,7 +1963,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                         }
                         className="accent-[#0066CC] rounded"
                       />
-                      <span>+ Rek. BCA</span>
+                      <span>+ Rek. Bank</span>
                     </label>
                   )}
 
@@ -3139,12 +3139,20 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               </div>
                             </div>
 
-                            {showRekeningBcaOnFina && (
-                              <div className="mt-1.5 pl-[113px] text-[10.5px] leading-snug font-semibold kwitansi-fina-sans">
-                                Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
-                                ENDURA EATOR
-                              </div>
-                            )}
+                            {showRekeningBcaOnFina &&
+                              (settings.rekeningBankKwitansi ?? '').trim() && (
+                                <div className="mt-1.5 pl-[113px] text-[10.5px] leading-snug font-semibold kwitansi-fina-sans">
+                                  {/^transfer\b/i.test(
+                                    settings.rekeningBankKwitansi.trim()
+                                  )
+                                    ? settings.rekeningBankKwitansi.trim()
+                                    : /^bank\b/i.test(
+                                          settings.rekeningBankKwitansi.trim()
+                                        )
+                                      ? `Transfer ${settings.rekeningBankKwitansi.trim()}`
+                                      : `Transfer Bank ${settings.rekeningBankKwitansi.trim()}`}
+                                </div>
+                              )}
                           </div>
 
                           <div className="pl-[113px] pt-2 text-[11px] tracking-tight kwitansi-fina-sans">
@@ -3296,10 +3304,19 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                             </span>
                           </div>
 
-                          <div className="pl-2.5 pt-2 text-[10.5px] leading-snug font-bold">
-                            Transfer Bank BCA : 566-042-9800 a/n PT. DAGSAP
-                            ENDURA EATOR
-                          </div>
+                          {(settings.rekeningBankKwitansi ?? '').trim() && (
+                            <div className="pl-2.5 pt-2 text-[10.5px] leading-snug font-bold">
+                              {/^transfer\b/i.test(
+                                settings.rekeningBankKwitansi.trim()
+                              )
+                                ? settings.rekeningBankKwitansi.trim()
+                                : /^bank\b/i.test(
+                                      settings.rekeningBankKwitansi.trim()
+                                    )
+                                  ? `Transfer ${settings.rekeningBankKwitansi.trim()}`
+                                  : `Transfer Bank ${settings.rekeningBankKwitansi.trim()}`}
+                            </div>
+                          )}
                         </div>
 
                         {/* Kolom Kanan: Tanggal, Ruang Tempel Materai & TTD, Finance Accounting */}

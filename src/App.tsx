@@ -164,7 +164,8 @@ export function App() {
               : parsed.prefixKwitansi || DEFAULT_SETTINGS.prefixKwitansi;
           const migratedCounter =
             typeof parsed.counterKwitansi === 'number' &&
-            parsed.counterKwitansi > 50
+            Number.isFinite(parsed.counterKwitansi) &&
+            parsed.counterKwitansi >= 0
               ? parsed.counterKwitansi
               : DEFAULT_SETTINGS.counterKwitansi;
           const migratedKota =
@@ -185,8 +186,9 @@ export function App() {
             kotaKwitansi: migratedKota,
             penandatanganKwitansi: migratedPenandatangan,
             rekeningBankKwitansi:
-              parsed.rekeningBankKwitansi ||
-              DEFAULT_SETTINGS.rekeningBankKwitansi,
+              typeof parsed.rekeningBankKwitansi === 'string'
+                ? parsed.rekeningBankKwitansi
+                : DEFAULT_SETTINGS.rekeningBankKwitansi,
             printerKalibrasi: {
               ...DEFAULT_SETTINGS.printerKalibrasi,
               ...(parsed.printerKalibrasi || {}),

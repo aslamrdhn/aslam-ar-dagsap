@@ -763,16 +763,14 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
             </label>
             <input
               type="text"
-              value={
-                settings.rekeningBankKwitansi ||
-                'BCA 566-042-9800 a/n PT. DAGSAP ENDURA EATOR'
-              }
+              value={settings.rekeningBankKwitansi ?? ''}
               onChange={(e) =>
                 onUpdateSettings({
                   ...settings,
                   rekeningBankKwitansi: e.target.value,
                 })
               }
+              placeholder="BCA 566-042-9800 a/n PT. DAGSAP ENDURA EATOR"
               className="w-full min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-mono font-semibold text-[#1D1D1F] border border-[#1D1D1F]/[0.14] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#1D1D1F] focus:outline-none"
             />
           </div>
@@ -879,6 +877,10 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
               Tersimpan otomatis di perangkat
             </span>
           </div>
+
+          <p className="text-[11px] text-[#1D1D1F]/60 leading-relaxed pt-1">
+            Catatan tampilan: <strong>Prefix</strong>, <strong>Counter</strong> (untuk nomor baru), dan <strong>Kota Cetak</strong> tampil di <strong>Desain Excel (KW0880)</strong>, PDF &amp; ESC/P; <strong>Penandatangan</strong> &amp; <strong>Nomor Rekening</strong> tampil di Desain Excel maupun FINA (centang <em>+ Rek. Bank</em> pada Desain FINA).
+          </p>
         </div>
 
         {/* KARTU 3: BACKUP JSON & RESET DATA DEMO (DARK #1D1D1F APPLE PRO CARD) */}
