@@ -130,12 +130,12 @@
     margin-block: 0 !important;
   }
 
-  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar: Atas 5.5" / 139mm & Bawah 5.5" / 139mm) */
+  /* Aturan halaman Continuous Form 9.5 x 11 inch (2 dokumen per lembar: Atas 5.5" & Bawah 5.5") */
   .print-sheet-half {
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
-    height: var(--half-sheet-h, 139mm) !important;
+    height: auto !important;
     max-height: var(--half-sheet-h, 139mm) !important;
     overflow: hidden !important;
     border: 0 !important;
@@ -146,8 +146,8 @@
     page-break-inside: avoid !important;
     break-after: auto !important;
     page-break-after: auto !important;
-    padding-right: 8mm !important;
-    padding-bottom: 2mm !important;
+    padding-right: 6mm !important;
+    padding-bottom: 1.5mm !important;
     margin: 0 !important;
     position: relative !important;
   }
@@ -200,8 +200,66 @@
     page-break-after: auto !important;
   }
 
+  /* Mode Continuous Form 9.5 × 11 inch (Epson LX-300+II ESC/P):
+     Mengunci 2 dokumen (ATAS 1/2 + BAWAH 2/2) dalam 1 lembar fisik 11" tanpa dorongan tinggi kosong di bagian bawah
+     sehingga tetap menyatu 2 dokumen/lembar meski driver Windows Epson memberi margin fisik 4–12 mm */
+  .print-continuous-pair-sheet {
+    box-sizing: border-box !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: 266mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  .print-continuous-pair-sheet:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  .print-continuous-pair-sheet > .print-sheet-half {
+    display: block !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    padding-right: 6mm !important;
+    padding-bottom: 1.5mm !important;
+    margin: 0 !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-continuous-pair-sheet > .print-sheet-half.print-slot-atas {
+    height: var(--lx-half-sheet-h, 134mm) !important;
+    max-height: var(--lx-half-sheet-h, 134mm) !important;
+  }
+
+  .print-continuous-pair-sheet > .print-sheet-half.print-slot-bawah {
+    height: auto !important;
+    max-height: 128mm !important;
+    border-bottom: 0 !important;
+  }
+
+  .print-continuous-pair-sheet > .print-sheet-half.print-tear-guide-line {
+    border-bottom: 1px dashed #000000 !important;
+  }
+
   /* Mode A4 Standar (Optimasi HP LaserJet Pro MFP M125a · 210 × 297 mm):
-     Mengunci 2 dokumen (ATAS 1/2 + BAWAH 2/2) dalam 1 lembar A4 utuh (288mm < 297mm)
+     Mengunci 2 dokumen (ATAS 1/2 + BAWAH 2/2) dalam 1 lembar A4 utuh (<= 288mm < 297mm)
      dengan margin aman 5mm atas/bawah & 7mm kiri/kanan (aman dari batas cetak fisik 4.2mm LaserJet)
      serta layout block agar Chromium tidak pernah memisahkan Atas & Bawah ke halaman berbeda */
   .print-a4-pair-sheet {
@@ -210,7 +268,7 @@
     display: block !important;
     width: 210mm !important;
     max-width: 100% !important;
-    height: 288mm !important;
+    height: auto !important;
     max-height: 288mm !important;
     padding: 5mm 7mm !important;
     margin: 0 auto !important;
@@ -235,8 +293,6 @@
     box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
-    height: var(--a4-half-sheet-h, 138mm) !important;
-    max-height: var(--a4-half-sheet-h, 138mm) !important;
     overflow: hidden !important;
     padding-right: 2mm !important;
     padding-bottom: 2mm !important;
@@ -247,6 +303,17 @@
     page-break-inside: avoid !important;
   }
 
+  .print-a4-pair-sheet > .print-sheet-half.print-slot-atas {
+    height: var(--a4-half-sheet-h, 138mm) !important;
+    max-height: var(--a4-half-sheet-h, 138mm) !important;
+  }
+
+  .print-a4-pair-sheet > .print-sheet-half.print-slot-bawah {
+    height: auto !important;
+    max-height: 138mm !important;
+    border-bottom: 0 !important;
+  }
+
   .print-a4-pair-sheet > .print-sheet-half.print-tear-guide-line {
     border-bottom: 1px dashed #000000 !important;
   }
@@ -254,11 +321,13 @@
   /* Mode Cetak Satu per Satu (hanya mencetak 1 dokumen yang diklik user) */
   body.is-printing-single-doc .print-sheet-half:not(.print-single-target),
   body.is-printing-single-doc .print-sheet-full-a4:not(.print-single-target),
-  body.is-printing-single-doc .print-a4-pair-sheet:not(:has(.print-single-target)) {
+  body.is-printing-single-doc .print-a4-pair-sheet:not(:has(.print-single-target)),
+  body.is-printing-single-doc .print-continuous-pair-sheet:not(:has(.print-single-target)) {
     display: none !important;
   }
 
-  body.is-printing-single-doc .print-a4-pair-sheet:has(.print-single-target) {
+  body.is-printing-single-doc .print-a4-pair-sheet:has(.print-single-target),
+  body.is-printing-single-doc .print-continuous-pair-sheet:has(.print-single-target) {
     height: auto !important;
     max-height: none !important;
     break-after: auto !important;
@@ -268,6 +337,8 @@
   body.is-printing-single-doc .print-sheet-half.print-single-target,
   body.is-printing-single-doc .print-sheet-full-a4.print-single-target {
     display: block !important;
+    height: auto !important;
+    max-height: none !important;
     break-after: auto !important;
     page-break-after: auto !important;
     border-bottom: 0 !important;

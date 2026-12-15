@@ -2195,6 +2195,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                 '--half-sheet-h': `${
                   settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 139
                 }mm`,
+                '--lx-half-sheet-h': `${Math.min(
+                  136,
+                  settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 134
+                )}mm`,
                 '--a4-half-sheet-h': `${Math.min(
                   138,
                   settings.printerKalibrasi.tinggiSetengahHalamanMm ?? 138
@@ -2284,17 +2288,22 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             {(() => {
               const renderDocCard = (
                 item: OrderedPrintDocItem,
-                nestedInA4Pair = false
+                nestedInPair = false
               ) => {
               const isFullPageA4Sheet =
                 item.kind === 'TT' && item.tt.isFullPageA4;
+              const slotClass = !isFullPageA4Sheet
+                ? item.posisiLembar === 'ATAS'
+                  ? 'print-slot-atas'
+                  : 'print-slot-bawah'
+                : '';
               const pageBreakClass =
-                !nestedInA4Pair && item.forcePageBreakAfter
+                !nestedInPair && item.forcePageBreakAfter
                   ? 'print-force-page-break'
                   : '';
               const tearGuideClass =
                 !isFullPageA4Sheet &&
-                (nestedInA4Pair ||
+                ((nestedInPair && isA4StandardMode) ||
                   settings.printerKalibrasi.tampilkanGarisBantuSobekan) &&
                 item.posisiLembar === 'ATAS'
                   ? 'print-tear-guide-line'
@@ -2302,7 +2311,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               const isAlreadyPrintedSingle = Boolean(
                 printedSingleDocIds[item.id]
               );
-              const cardFrameClass = nestedInA4Pair
+              const cardFrameClass = nestedInPair
                 ? 'bg-white text-black'
                 : 'bg-white rounded-xl border border-slate-300 shadow-xs text-black';
 
@@ -2419,19 +2428,25 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 6 : nestedInA4Pair ? 3 : 6) +
-                          settings.printerKalibrasi.offsetAtasMm
+                        (tt.isFullPageA4
+                          ? 6
+                          : nestedInPair && isA4StandardMode
+                          ? 3
+                          : 5) + settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
-                        (tt.isFullPageA4 ? 8 : nestedInA4Pair ? 2 : 8) +
-                          settings.printerKalibrasi.offsetKiriMm
+                        (tt.isFullPageA4
+                          ? 8
+                          : nestedInPair && isA4StandardMode
+                          ? 2
+                          : 7) + settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
                     className={`${cardFrameClass} tanda-terima-sheet ${
                       tt.isFullPageA4
                         ? `px-8 py-5 print-sheet-full-a4 ${ttDensityClass}`
-                        : 'px-7 py-4 print-sheet-half'
+                        : `px-7 py-4 print-sheet-half ${slotClass}`
                     } ${pageBreakClass} ${tearGuideClass}`}
                   >
                     {sheetPositionBanner}
@@ -2851,16 +2866,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                     style={{
                       paddingTop: `${Math.max(
                         0,
-                        (nestedInA4Pair ? 3 : 6) +
+                        (nestedInPair && isA4StandardMode ? 3 : 5) +
                           settings.printerKalibrasi.offsetAtasMm
                       )}mm`,
                       paddingLeft: `${Math.max(
                         0,
-                        (nestedInA4Pair ? 2 : 8) +
+                        (nestedInPair && isA4StandardMode ? 2 : 7) +
                           settings.printerKalibrasi.offsetKiriMm
                       )}mm`,
                     }}
-                    className={`${cardFrameClass} px-6 py-4 overflow-hidden print-sheet-half kwitansi-fina-sheet ${pageBreakClass} ${tearGuideClass}`}
+                    className={`${cardFrameClass} px-6 py-4 overflow-hidden print-sheet-half ${slotClass} kwitansi-fina-sheet ${pageBreakClass} ${tearGuideClass}`}
                   >
                     {sheetPositionBanner}
                     <div className="bg-white text-black w-full">
@@ -3000,16 +3015,16 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                   style={{
                     paddingTop: `${Math.max(
                       0,
-                      (nestedInA4Pair ? 3 : 5) +
+                      (nestedInPair && isA4StandardMode ? 3 : 5) +
                         settings.printerKalibrasi.offsetAtasMm
                     )}mm`,
                     paddingLeft: `${Math.max(
                       0,
-                      (nestedInA4Pair ? 2 : 5) +
+                      (nestedInPair && isA4StandardMode ? 2 : 5) +
                         settings.printerKalibrasi.offsetKiriMm
                     )}mm`,
                   }}
-                  className={`${cardFrameClass} p-3 overflow-hidden print-sheet-half kwitansi-excel-sheet ${pageBreakClass} ${tearGuideClass}`}
+                  className={`${cardFrameClass} p-3 overflow-hidden print-sheet-half ${slotClass} kwitansi-excel-sheet ${pageBreakClass} ${tearGuideClass}`}
                 >
                   {sheetPositionBanner}
                   {/* Bingkai Utama Kwitansi Excel */}
@@ -3140,44 +3155,51 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               );
               };
 
-              if (isA4StandardMode) {
-                return physicalPrintSheets.map((sheet) => {
-                  if (sheet.isFullPageA4) {
-                    return renderDocCard(sheet.items[0], false);
-                  }
-                  return (
-                    <div
-                      key={`a4-sheet-${sheet.lembarKe}`}
-                      className="bg-white rounded-2xl border border-[#1D1D1F]/20 shadow-xs overflow-hidden print-a4-pair-sheet"
-                    >
-                      <div className="no-print px-4 py-2 bg-[#F5F5F7] border-b border-[#1D1D1F]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans">
-                        <span className="font-semibold text-[#1D1D1F]">
-                          Lembar A4 #{sheet.lembarKe} · Dikunci Menyatu (
-                          {sheet.items.length === 2
-                            ? 'Atas 1/2 + Bawah 2/2 dalam 1 Lembar'
-                            : '1 Dokumen pada 1/2 Atas'}
-                          )
-                        </span>
-                        <span className="text-[#0066CC] font-semibold">
-                          A4 210 × 297 mm · HP LaserJet Pro MFP M125a
-                        </span>
-                      </div>
-                      {sheet.items.map((sheetItem, idx) => (
-                        <React.Fragment key={sheetItem.id}>
-                          {idx === 1 && (
-                            <div className="no-print border-t border-dashed border-[#1D1D1F]/25 bg-[#F5F5F7]/60 py-1 text-center text-[10px] font-medium tracking-wide text-[#1D1D1F]/55 select-none">
-                              ✂ Garis Potong Tengah A4 (Menyatu dalam 1 Halaman Cetak)
-                            </div>
-                          )}
-                          {renderDocCard(sheetItem, true)}
-                        </React.Fragment>
-                      ))}
+              return physicalPrintSheets.map((sheet) => {
+                if (sheet.isFullPageA4) {
+                  return renderDocCard(sheet.items[0], false);
+                }
+                return (
+                  <div
+                    key={`${isA4StandardMode ? 'a4' : 'lx'}-sheet-${sheet.lembarKe}`}
+                    className={`bg-white rounded-2xl border border-[#1D1D1F]/20 shadow-xs overflow-hidden ${
+                      isA4StandardMode
+                        ? 'print-a4-pair-sheet'
+                        : 'print-continuous-pair-sheet'
+                    }`}
+                  >
+                    <div className="no-print px-4 py-2 bg-[#F5F5F7] border-b border-[#1D1D1F]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans">
+                      <span className="font-semibold text-[#1D1D1F]">
+                        {isA4StandardMode
+                          ? `Lembar A4 #${sheet.lembarKe}`
+                          : `Lembar 11" #${sheet.lembarKe}`}{' '}
+                        · Dikunci Menyatu (
+                        {sheet.items.length === 2
+                          ? 'Atas 1/2 + Bawah 2/2 dalam 1 Lembar'
+                          : '1 Dokumen pada 1/2 Atas'}
+                        )
+                      </span>
+                      <span className="text-[#0066CC] font-semibold">
+                        {isA4StandardMode
+                          ? 'A4 210 × 297 mm · HP LaserJet Pro MFP M125a'
+                          : 'Continuous 9.5" × 11" · Epson LX-300+II'}
+                      </span>
                     </div>
-                  );
-                });
-              }
-
-              return orderedPrintItems.map((item) => renderDocCard(item, false));
+                    {sheet.items.map((sheetItem, idx) => (
+                      <React.Fragment key={sheetItem.id}>
+                        {idx === 1 && (
+                          <div className="no-print border-t border-dashed border-[#1D1D1F]/25 bg-[#F5F5F7]/60 py-1 text-center text-[10px] font-medium tracking-wide text-[#1D1D1F]/55 select-none">
+                            {isA4StandardMode
+                              ? '✂ Garis Potong Tengah A4 (Menyatu dalam 1 Halaman Cetak)'
+                              : '✂ Garis Sobekan Tengah 5.5" (Menyatu dalam 1 Lembar 11")'}
+                          </div>
+                        )}
+                        {renderDocCard(sheetItem, true)}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                );
+              });
             })()}
           </div>
 
