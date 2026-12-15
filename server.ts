@@ -485,9 +485,17 @@ let runtimeSpreadsheetId =
 const activeSessions = new Map<string, number>();
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 jam
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
 function issueSessionToken(): string {
+  const now = Date.now();
+  for (const [k, exp] of activeSessions.entries()) {
+    if (exp <= now) activeSessions.delete(k);
+  }
   const token = crypto.randomBytes(32).toString('hex');
-  activeSessions.set(token, Date.now() + SESSION_TTL_MS);
+  activeSessions.set(token, now + SESSION_TTL_MS);
   return token;
 }
 
@@ -554,7 +562,14 @@ async function startServer() {
 
   // 5. Simpan / Putuskan Konfigurasi URL & Secret Key di Memori Server
   app.post('/api/sheets-config', (req, res) => {
-    const { webAppUrl, secretKey, disconnect } = req.body || {};
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_JSON_PAYLOAD',
+        error: 'Body JSON permintaan harus berupa objek.',
+      });
+    }
+    const { webAppUrl, secretKey, disconnect } = req.body;
     if (disconnect) {
       runtimeWebAppUrl = '';
       runtimeSecretKey = '';
@@ -675,7 +690,15 @@ async function startServer() {
           resp.status === 307 ||
           resp.status === 308)
       ) {
-        const resolvedLoc = new URL(loc, currentUrl).toString();
+        let resolvedLoc = '';
+        try {
+          resolvedLoc = new URL(loc, currentUrl).toString();
+        } catch {
+          return {
+            errorType: 'NETWORK_EXCEPTION',
+            error: 'Header redirect dari Google Apps Script tidak valid.',
+          };
+        }
         currentUrl = resolvedLoc;
         currentMethod = 'GET';
         currentBody = undefined;
@@ -697,6 +720,13 @@ async function startServer() {
    */
   app.post('/api/sheets-proxy', async (req, res) => {
     try {
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({
+          ok: false,
+          code: 'INVALID_JSON_PAYLOAD',
+          error: 'Body JSON permintaan harus berupa objek.',
+        });
+      }
       const {
         action,
         sheetName,
@@ -706,7 +736,16 @@ async function startServer() {
         ttCount,
         overrideUrl,
         overrideKey,
-      } = req.body || {};
+      } = req.body as {
+        action?: unknown;
+        sheetName?: string;
+        rows?: unknown[];
+        updates?: unknown[];
+        kwitansiCount?: number;
+        ttCount?: number;
+        overrideUrl?: string;
+        overrideKey?: string;
+      };
 
       const effectiveAction = String(action || 'listSheets');
       const isReadOnly = READ_ONLY_ACTIONS.has(effectiveAction);
@@ -932,7 +971,14 @@ async function startServer() {
    */
   app.post('/api/segari/analyze', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const body = (req.body || {}) as { files?: AnalyzeFileInput[] };
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_JSON_PAYLOAD',
+        error: 'Format JSON permintaan harus berupa objek dengan properti files.',
+      });
+    }
+    const body = req.body as { files?: AnalyzeFileInput[] };
     const result = await analyzeSegariDocumentsWithGemini(
       Array.isArray(body.files) ? body.files : [],
       (process.env.GEMINI_API_KEY || '').trim()

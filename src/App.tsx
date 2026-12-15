@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FileSpreadsheet,
   Printer,
@@ -253,14 +253,18 @@ export function App() {
     []
   );
 
+  const sheetsLoadVersionRef = useRef(0);
+
   // Pull tab data from Google Sheets in real time
   const loadTabFromGoogleSheets = useCallback(
     async (targetTab?: string, silentOnDemoFallback = false) => {
+      const requestVersion = ++sheetsLoadVersionRef.current;
       setIsLoadingSheets(true);
       try {
         let currentTab = targetTab || activeSheetTab;
         if (!targetTab) {
           const tabs = await fetchSheetTabList();
+          if (requestVersion !== sheetsLoadVersionRef.current) return;
           if (tabs.length > 0) {
             setSheetTabs(tabs);
             currentTab = tabs.includes(activeSheetTab)
@@ -271,6 +275,7 @@ export function App() {
         }
 
         const fetchedInvoices = await fetchSheetInvoices(currentTab);
+        if (requestVersion !== sheetsLoadVersionRef.current) return;
 
         // Preserve locally locked No. Kwitansi / No. TT / edited Nominal when refreshing
         setInvoices((prevInvoices) => {
@@ -330,6 +335,7 @@ export function App() {
         setIsDemoMode(false);
 
         const fetchedMaster = await fetchSheetMasterCustomers().catch(() => []);
+        if (requestVersion !== sheetsLoadVersionRef.current) return;
         if (fetchedMaster && fetchedMaster.length > 0) {
           setCustomers(fetchedMaster);
         }
@@ -341,13 +347,16 @@ export function App() {
           );
         }
       } catch (err) {
+        if (requestVersion !== sheetsLoadVersionRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
         setIsDemoMode(true);
         if (!silentOnDemoFallback) {
           showToast(`Mode Lokal Aktif (${msg.slice(0, 110)})`, 'info');
         }
       } finally {
-        setIsLoadingSheets(false);
+        if (requestVersion === sheetsLoadVersionRef.current) {
+          setIsLoadingSheets(false);
+        }
       }
     },
     [activeSheetTab, showToast]
@@ -692,7 +701,7 @@ export function App() {
                 handleCommitPrintNumbersAndWriteBack
               }
               onUpdateNominalInline={handleUpdateNominalInline}
-              onNotify={(msg) => showToast(msg, 'success')}
+              onNotify={(msg, type) => showToast(msg, type)}
             />
           )}
 
@@ -733,9 +742,12 @@ export function App() {
                 ) {
                   setInvoices(data.invoices);
                   setCustomers(data.customers);
+                  setSelectedInvoiceIds(data.invoices.slice(0, 2).map((i) => i.id));
                   setSettings({
                     ...DEFAULT_SETTINGS,
-                    ...(data.settings || {}),
+                    ...(data.settings && typeof data.settings === 'object'
+                      ? data.settings
+                      : {}),
                     printerKalibrasi: {
                       ...DEFAULT_SETTINGS.printerKalibrasi,
                       ...(data.settings?.printerKalibrasi || {}),
@@ -756,7 +768,7 @@ export function App() {
                   await loadTabFromGoogleSheets(activeSheetTab, false);
                 }
               }}
-              onNotify={(msg) => showToast(msg, 'success')}
+              onNotify={(msg, type) => showToast(msg, type)}
             />
           )}
         </WorkspaceErrorBoundary>

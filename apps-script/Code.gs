@@ -26,7 +26,16 @@ function isAuthorized(inputKey) {
   if (!secret || String(secret).trim() === '') {
     return false;
   }
-  return Boolean(inputKey) && String(inputKey).trim() === String(secret).trim();
+  var expected = String(secret).trim();
+  var provided = String(inputKey || '').trim();
+  if (!provided || provided.length !== expected.length) {
+    return false;
+  }
+  var mismatch = 0;
+  for (var i = 0; i < expected.length; i++) {
+    mismatch |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+  }
+  return mismatch === 0;
 }
 
 function withLock(fn) {
@@ -120,7 +129,7 @@ function handleReadAction(action, params) {
       ok: true,
       sheets: sheets,
       counters: {
-        counterKwitansi: Number(props.getProperty('COUNTER_KWITANSI') || 14),
+        counterKwitansi: Number(props.getProperty('COUNTER_KWITANSI') || 879),
         counterTT: Number(props.getProperty('COUNTER_TT') || 28),
       },
     });
@@ -214,12 +223,12 @@ function doPost(e) {
     // Penerbitan nomor dokumen terpusat dengan LockService
     if (action === 'issueNumbers') {
       return withLock(function () {
-        var kwCount = Number(payload.kwitansiCount || 0);
-        var ttCount = Number(payload.ttCount || 0);
+        var kwCount = Math.max(0, Math.min(200, Math.floor(Number(payload.kwitansiCount) || 0)));
+        var ttCount = Math.max(0, Math.min(200, Math.floor(Number(payload.ttCount) || 0)));
         var issuedKw = [];
         var issuedTT = [];
         for (var i = 0; i < kwCount; i++) {
-          issuedKw.push(nextNumber('COUNTER_KWITANSI', 14));
+          issuedKw.push(nextNumber('COUNTER_KWITANSI', 879));
         }
         for (var j = 0; j < ttCount; j++) {
           issuedTT.push(nextNumber('COUNTER_TT', 28));
@@ -229,7 +238,7 @@ function doPost(e) {
           ok: true,
           issuedKwSequences: issuedKw,
           issuedTTSequences: issuedTT,
-          counterKwitansi: Number(props.getProperty('COUNTER_KWITANSI') || 14),
+          counterKwitansi: Number(props.getProperty('COUNTER_KWITANSI') || 879),
           counterTT: Number(props.getProperty('COUNTER_TT') || 28),
         });
       });

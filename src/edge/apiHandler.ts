@@ -194,6 +194,34 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+async function readJsonObject(
+  request: Request
+): Promise<
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; error: string }
+> {
+  let raw = '';
+  try {
+    raw = await request.text();
+  } catch {
+    return { ok: false, error: 'Gagal membaca isi permintaan JSON.' };
+  }
+  if (!raw.trim()) return { ok: true, data: {} };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return { ok: false, error: 'Body JSON permintaan harus berupa objek.' };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, error: 'Format JSON permintaan tidak valid.' };
+  }
+}
+
 function parseCsvRows(csvText: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -549,9 +577,8 @@ export async function handleApiRequest(
 
   // 2. POST /api/auth/claim
   if (path === '/api/auth/claim' && method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
-      passcode?: string;
-    };
+    const parsedBody = await readJsonObject(request);
+    const body = parsedBody.ok ? (parsedBody.data as { passcode?: string }) : {};
     const pass = String(body.passcode || '').trim();
     if (pass.length >= 4) {
       runtimePasscode = pass;
@@ -578,7 +605,14 @@ export async function handleApiRequest(
 
   // 5. POST /api/sheets-config
   if (path === '/api/sheets-config' && method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
+    const parsedBody = await readJsonObject(request);
+    if (!parsedBody.ok) {
+      return jsonResponse(
+        { ok: false, code: 'INVALID_JSON_PAYLOAD', error: parsedBody.error },
+        400
+      );
+    }
+    const body = parsedBody.data as {
       webAppUrl?: string;
       secretKey?: string;
       disconnect?: boolean;
@@ -652,7 +686,14 @@ export async function handleApiRequest(
 
   // 6. POST /api/sheets-proxy
   if (path === '/api/sheets-proxy' && method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
+    const parsedBody = await readJsonObject(request);
+    if (!parsedBody.ok) {
+      return jsonResponse(
+        { ok: false, code: 'INVALID_JSON_PAYLOAD', error: parsedBody.error },
+        400
+      );
+    }
+    const body = parsedBody.data as {
       action?: string;
       sheetName?: string;
       rows?: unknown[];
@@ -819,7 +860,11 @@ export async function handleApiRequest(
           ) {
             return { loginRedirect: true, httpStatus: resp.status };
           }
-          currentUrl = new URL(loc, currentUrl).toString();
+          try {
+            currentUrl = new URL(loc, currentUrl).toString();
+          } catch {
+            return { error: 'Header redirect dari Google Apps Script tidak valid.' };
+          }
           currentMethod = 'GET';
           currentBody = undefined;
           continue;
@@ -1053,7 +1098,18 @@ export async function handleApiRequest(
 
     let body: { files?: AnalyzeFileInput[] } = {};
     try {
-      body = rawBody.trim() ? (JSON.parse(rawBody) as { files?: AnalyzeFileInput[] }) : {};
+      const parsed: unknown = rawBody.trim() ? JSON.parse(rawBody) : {};
+      if (!isPlainObject(parsed)) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_JSON_PAYLOAD',
+            error: 'Format JSON permintaan harus berupa objek dengan properti files.',
+          },
+          400
+        );
+      }
+      body = parsed as { files?: AnalyzeFileInput[] };
     } catch {
       return jsonResponse(
         {

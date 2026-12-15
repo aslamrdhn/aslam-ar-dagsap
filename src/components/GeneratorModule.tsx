@@ -26,6 +26,7 @@ import {
 } from '../types';
 import {
   formatRupiah,
+  formatRupiahKurung,
   formatTanggalIndo,
   formatTanggalKwitansiPendek,
   formatAngkaKwitansiDesimal,
@@ -36,6 +37,8 @@ import {
   formatTimestampFina,
   formatNomorDokumen,
   getInfoHariIni,
+  isAntofrozenCustomer,
+  DEFAULT_POTONGAN_ANTOFROZEN,
 } from '../utils/terbilang';
 import {
   generateEscpTandaTerima,
@@ -67,7 +70,7 @@ interface GeneratorModuleProps {
     sheetUpdates: SheetWriteBackUpdate[]
   ) => Promise<boolean>;
   onUpdateNominalInline: (invoiceId: string, newNominal: number) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 interface TandaTerimaGroupPreview {
@@ -78,6 +81,7 @@ interface TandaTerimaGroupPreview {
   startIndex: number;
   totalNominal: number;
   grandTotalNominal: number;
+  potonganKhusus?: number;
   tanggal: string;
   halamanKe: number;
   totalHalaman: number;
@@ -91,6 +95,7 @@ interface KwitansiGroupPreview {
   namaPelanggan: string;
   invoices: InvoiceRecord[];
   totalNominal: number;
+  potonganKhusus?: number;
   terbilangText: string;
   untukPembayaran: string;
   wajibMaterai: boolean;
@@ -151,6 +156,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   const [reuseOldNumberOverrides, setReuseOldNumberOverrides] = useState<
     Record<string, boolean>
   >({});
+  const [potonganOverrides, setPotonganOverrides] = useState<
+    Record<string, number>
+  >({});
   // Peta nomor yang sudah dikunci untuk sesi cetak ini agar D2 tidak pernah bergeser
   const [lockedNumbersMap, setLockedNumbersMap] = useState<
     Record<string, string>
@@ -164,6 +172,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
   // State & ref untuk Cetak Satu per Satu (Kwitansi / Tanda Terima individual)
   const docCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const singlePrintTimerRef = useRef<number | null>(null);
   const [printedSingleDocIds, setPrintedSingleDocIds] = useState<
     Record<string, boolean>
   >({});
@@ -228,12 +237,22 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             : reuseOldNumberOverrides[namaPelanggan]
           : defaultReuse;
 
+      const isAntofrozen = isAntofrozenCustomer(namaPelanggan);
+      const potonganKhusus =
+        potonganOverrides[namaPelanggan] !== undefined
+          ? Math.max(0, potonganOverrides[namaPelanggan])
+          : isAntofrozen
+          ? DEFAULT_POTONGAN_ANTOFROZEN
+          : 0;
+
       return {
         namaPelanggan,
         invoices: invs,
         master,
         activeMode,
         includeTT,
+        isAntofrozen,
+        potonganKhusus,
         hasAnyExistingKwitansi,
         canReuseGabungKw,
         hasMixedNewAndOld,
@@ -246,6 +265,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     modeOverrides,
     includeTTOverrides,
     reuseOldNumberOverrides,
+    potonganOverrides,
   ]);
 
   useEffect(() => {
@@ -281,10 +301,12 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
     customerGroups.forEach((cg) => {
       const customKet = keteranganOverrides[cg.namaPelanggan]?.trim();
-      const customerGrandTotal = cg.invoices.reduce(
+      const customerGrossTotal = cg.invoices.reduce(
         (s, inv) => s + inv.nominal,
         0
       );
+      const potongan = Math.max(0, cg.potonganKhusus || 0);
+      const customerGrandTotal = Math.max(0, customerGrossTotal - potongan);
 
       // 1. Tanda Terima pagination (otomatis A4 utuh jika > 5 faktur, menyatu 1 lembar hingga 96 faktur)
       if (cg.includeTT) {
@@ -314,14 +336,18 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           chunks.push(cg.invoices.slice(i, i + chunkSize));
         }
         chunks.forEach((chunk, idx) => {
+          const isLastChunk = idx === chunks.length - 1;
+          const chunkGross = chunk.reduce((s, inv) => s + inv.nominal, 0);
+          const chunkPotongan = isLastChunk && potongan > 0 ? potongan : 0;
           ttGroups.push({
             id: `TT-${cg.namaPelanggan}-${idx + 1}`,
             noTandaTerima: noTT,
             namaPelanggan: cg.namaPelanggan,
             invoices: chunk,
             startIndex: idx * chunkSize,
-            totalNominal: chunk.reduce((s, inv) => s + inv.nominal, 0),
+            totalNominal: Math.max(0, chunkGross - chunkPotongan),
             grandTotalNominal: customerGrandTotal,
+            potonganKhusus: chunkPotongan > 0 ? chunkPotongan : undefined,
             tanggal: tanggalCetak,
             halamanKe: idx + 1,
             totalHalaman: chunks.length,
@@ -360,13 +386,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           namaPelanggan: cg.namaPelanggan,
           invoices: cg.invoices,
           totalNominal: customerGrandTotal,
+          potonganKhusus: potongan > 0 ? potongan : undefined,
           terbilangText: terbilang(customerGrandTotal),
           untukPembayaran: customKet || defaultKet,
           wajibMaterai: customerGrandTotal > 5_000_000,
           tanggal: tanggalCetak,
         });
       } else if (cg.activeMode === 'Pisah') {
-        cg.invoices.forEach((inv) => {
+        cg.invoices.forEach((inv, invIdx) => {
           const kwLockKey = `KW_P_${inv.id}`;
           const manualKw = customNoKwitansiOverrides[cg.namaPelanggan]?.trim();
           const useExistingForThisInvoice =
@@ -385,18 +412,21 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           }
 
           const defaultKet = inv.noFaktur;
+          const kwPotongan = invIdx === 0 && potongan > 0 ? potongan : 0;
+          const netNominal = Math.max(0, inv.nominal - kwPotongan);
 
           kwGroups.push({
             id: `KW-P-${inv.id}`,
             noKwitansi: noKw,
             namaPelanggan: cg.namaPelanggan,
             invoices: [inv],
-            totalNominal: inv.nominal,
-            terbilangText: terbilang(inv.nominal),
+            totalNominal: netNominal,
+            potonganKhusus: kwPotongan > 0 ? kwPotongan : undefined,
+            terbilangText: terbilang(netNominal),
             untukPembayaran: customKet
               ? `${customKet} (${inv.noFaktur})`
               : defaultKet,
-            wajibMaterai: inv.nominal > 5_000_000,
+            wajibMaterai: netNominal > 5_000_000,
             tanggal: tanggalCetak,
           });
         });
@@ -595,6 +625,10 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   }, [orderedKwitansiItems, selectedSingleKwId, printedSingleDocIds]);
 
   const clearSinglePrintClasses = () => {
+    if (singlePrintTimerRef.current !== null) {
+      window.clearTimeout(singlePrintTimerRef.current);
+      singlePrintTimerRef.current = null;
+    }
     document.body.classList.remove('is-printing-single-doc');
     Object.values(docCardRefs.current).forEach((el) => {
       el?.classList.remove('print-single-target');
@@ -622,6 +656,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             grandTotalNominal: tt.grandTotalNominal,
             halamanKe: tt.halamanKe,
             totalHalaman: tt.totalHalaman,
+            potonganKhusus: tt.potonganKhusus,
             settings,
             includeEscBytes: false,
           })
@@ -634,6 +669,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             noKwitansi: kw.noKwitansi,
             untukPembayaran: kw.untukPembayaran,
             invoices: kw.invoices,
+            potonganKhusus: kw.potonganKhusus,
             settings,
             tanggalCetakYmd: kw.tanggal,
             includeEscBytes: false,
@@ -981,6 +1017,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       clearSinglePrintClasses();
     };
     window.addEventListener('afterprint', cleanup, { once: true });
+    singlePrintTimerRef.current = window.setTimeout(cleanup, 60_000);
 
     try {
       window.focus();
@@ -1065,6 +1102,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             grandTotalNominal: tt.grandTotalNominal,
             halamanKe: tt.halamanKe,
             totalHalaman: tt.totalHalaman,
+            potonganKhusus: tt.potonganKhusus,
             settings,
             includeEscBytes: true,
           })
@@ -1077,6 +1115,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             noKwitansi: kw.noKwitansi,
             untukPembayaran: kw.untukPembayaran,
             invoices: kw.invoices,
+            potonganKhusus: kw.potonganKhusus,
             settings,
             tanggalCetakYmd: kw.tanggal,
             includeEscBytes: true,
@@ -1127,6 +1166,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   ) => {
     const files = e.target.files;
     if (!files || files.length === 0 || !activePdfCustomer) return;
+    const MAX_PDF_BYTES = 25 * 1024 * 1024;
     const newItems: UploadedPdfAttachment[] = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
@@ -1134,27 +1174,39 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         f.type !== 'application/pdf' &&
         !f.name.toLowerCase().endsWith('.pdf')
       ) {
-        onNotify(`File ${f.name} bukan PDF`);
+        onNotify(`File ${f.name} bukan PDF`, 'error');
         continue;
       }
-      const buf = await f.arrayBuffer();
-      newItems.push({
-        id: `PDF-${Date.now()}-${i}`,
-        name: f.name,
-        size: f.size,
-        bytes: new Uint8Array(buf),
-      });
+      if (f.size === 0 || f.size > MAX_PDF_BYTES) {
+        onNotify(
+          `Ukuran file ${f.name} harus antara 1 byte hingga 25 MB`,
+          'error'
+        );
+        continue;
+      }
+      try {
+        const buf = await f.arrayBuffer();
+        newItems.push({
+          id: `PDF-${Date.now()}-${i}`,
+          name: f.name,
+          size: f.size,
+          bytes: new Uint8Array(buf),
+        });
+      } catch {
+        onNotify(`Gagal membaca file PDF ${f.name}`, 'error');
+      }
     }
-    setPdfAttachmentsByCustomer((prev) => ({
-      ...prev,
-      [activePdfCustomer]: [...(prev[activePdfCustomer] || []), ...newItems],
-    }));
-    e.target.value = '';
     if (newItems.length > 0) {
+      setPdfAttachmentsByCustomer((prev) => ({
+        ...prev,
+        [activePdfCustomer]: [...(prev[activePdfCustomer] || []), ...newItems],
+      }));
       onNotify(
-        `${newItems.length} file PDF ditambahkan untuk ${activePdfCustomer}`
+        `${newItems.length} file PDF ditambahkan untuk ${activePdfCustomer}`,
+        'success'
       );
     }
+    e.target.value = '';
   };
 
   const moveAttachment = (index: number, dir: -1 | 1) => {
@@ -1235,6 +1287,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
           aturanKwitansi: cg.activeMode,
           daftarNoKwitansi: kwForCustomer.map((k) => k.noKwitansi),
           invoices: cg.invoices,
+          potonganKhusus: cg.potonganKhusus,
           settings,
           tanggalCetakYmd: tanggalCetak,
           orderItems,
@@ -1353,9 +1406,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
               ) : (
                 <div className="space-y-3.5 max-h-[68vh] overflow-y-auto pr-1">
                   {customerGroups.map((cg) => {
-                    const totalGroup = cg.invoices.reduce(
+                    const grossGroup = cg.invoices.reduce(
                       (s, i) => s + i.nominal,
                       0
+                    );
+                    const totalGroup = Math.max(
+                      0,
+                      grossGroup - (cg.potonganKhusus || 0)
                     );
                     const previewKwForCustomer = kwitansiGroups.filter(
                       (k) => k.namaPelanggan === cg.namaPelanggan
@@ -1372,11 +1429,18 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               {cg.namaPelanggan}
                             </div>
                             <div className="text-xs text-[#1D1D1F]/65 font-mono tabular-nums mt-0.5">
-                              {cg.invoices.length} Faktur · Total:{' '}
+                              {cg.invoices.length} Faktur ·{' '}
+                              {cg.potonganKhusus > 0 ? 'Net:' : 'Total:'}{' '}
                               <span className="font-semibold text-[#1D1D1F]">
                                 {formatRupiah(totalGroup)}
                               </span>
                             </div>
+                            {cg.potonganKhusus > 0 && (
+                              <div className="text-[11px] font-mono tabular-nums text-[#0066CC] mt-0.5">
+                                Subtotal {formatRupiah(grossGroup)} − Potongan{' '}
+                                {formatRupiahKurung(cg.potonganKhusus)}
+                              </div>
+                            )}
                           </div>
                           {totalGroup > 5_000_000 &&
                             cg.activeMode !== 'Tidak Wajib' && (
@@ -1385,6 +1449,56 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               </span>
                             )}
                         </div>
+
+                        {cg.isAntofrozen && (
+                          <div className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#0066CC]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-[#1D1D1F]">
+                              Potongan Khusus Antofrozen:
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-semibold text-[#1D1D1F]/70">
+                                Rp (
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                step={1000}
+                                aria-label={`Potongan khusus untuk ${cg.namaPelanggan}`}
+                                value={cg.potonganKhusus}
+                                onChange={(e) => {
+                                  const val = Math.max(
+                                    0,
+                                    Number(e.target.value) || 0
+                                  );
+                                  setPotonganOverrides((prev) => ({
+                                    ...prev,
+                                    [cg.namaPelanggan]: val,
+                                  }));
+                                }}
+                                className="w-24 px-2 py-1 rounded-lg text-right font-mono font-semibold text-[#1D1D1F] bg-[#F5F5F7] border border-[#1D1D1F]/[0.14] focus:outline-none focus:border-[#0066CC]"
+                              />
+                              <span className="font-mono font-semibold text-[#1D1D1F]/70">
+                                )
+                              </span>
+                              {cg.potonganKhusus !==
+                                DEFAULT_POTONGAN_ANTOFROZEN && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPotonganOverrides((prev) => ({
+                                      ...prev,
+                                      [cg.namaPelanggan]:
+                                        DEFAULT_POTONGAN_ANTOFROZEN,
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded-lg text-[10.5px] font-semibold bg-[#0066CC]/10 text-[#0066CC] hover:bg-[#0066CC]/20 cursor-pointer"
+                                >
+                                  11.000
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
 
                         {/* Daftar Faktur dengan Edit Nominal Cepat */}
                         <div className="bg-[#FFFFFF] rounded-xl border border-[#1D1D1F]/[0.1] divide-y divide-[#1D1D1F]/[0.06] overflow-hidden">
@@ -2635,6 +2749,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               </table>
                             ))}
                           </div>
+                          {tt.potonganKhusus && tt.potonganKhusus > 0 && (
+                            <div className="border-x border-b border-black px-2 py-0.5 flex items-center justify-between text-[10.5px] font-normal">
+                              <span>Potongan Khusus :</span>
+                              <span className="tabular-nums">
+                                {formatRupiahKurung(tt.potonganKhusus)}
+                              </span>
+                            </div>
+                          )}
                           <div className="border-x border-b border-black px-2 py-1 flex items-center justify-between text-[11.5px] font-normal">
                             <span className="uppercase">
                               {tt.totalHalaman > 1
@@ -2754,6 +2876,54 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                                 </td>
                               </tr>
                             ))}
+                            {tt.potonganKhusus && tt.potonganKhusus > 0 && (
+                              <tr
+                                className={`${
+                                  ttDensity === 'normal'
+                                    ? 'border-b-[1.5px] text-[15px]'
+                                    : isCompact
+                                    ? 'border-b text-[11.5px]'
+                                    : 'border-b text-[10px]'
+                                } border-black font-normal`}
+                              >
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2 py-1'
+                                      : 'border-r px-1.5 py-0.5'
+                                  } border-black text-center font-normal`}
+                                >
+                                  &nbsp;
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2.5 py-1'
+                                      : 'border-r px-2 py-0.5'
+                                  } border-black text-center font-normal`}
+                                >
+                                  &nbsp;
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'border-r-[1.5px] px-2.5 py-1'
+                                      : 'border-r px-2 py-0.5'
+                                  } border-black font-normal`}
+                                >
+                                  &nbsp;
+                                </td>
+                                <td
+                                  className={`${
+                                    ttDensity === 'normal'
+                                      ? 'px-2.5 py-1'
+                                      : 'px-2 py-0.5'
+                                  } text-right font-normal tabular-nums whitespace-nowrap`}
+                                >
+                                  {formatRupiahKurung(tt.potonganKhusus)}
+                                </td>
+                              </tr>
+                            )}
                             <tr
                               className={`border-t-[1.5px] border-black font-normal ${
                                 ttDensity === 'normal'
@@ -2959,8 +3129,13 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                               <div className="text-[14px] kwitansi-fina-cursive">
                                 Total Faktur :
                               </div>
-                              <div className="border-t-[1.5px] border-b-[1.5px] border-black py-1 px-2 text-[15px] font-semibold tabular-nums whitespace-nowrap kwitansi-fina-sans">
-                                {formatRupiahFina(kw.totalNominal)}
+                              <div className="border-t-[1.5px] border-b-[1.5px] border-black py-1 px-2 text-[15px] font-semibold tabular-nums whitespace-nowrap kwitansi-fina-sans flex items-baseline justify-between gap-2">
+                                <span>{formatRupiahFina(kw.totalNominal)}</span>
+                                {kw.potonganKhusus && kw.potonganKhusus > 0 && (
+                                  <span className="text-[10px] font-normal">
+                                    Pot. {formatRupiahKurung(kw.potonganKhusus)}
+                                  </span>
+                                )}
                               </div>
                             </div>
 

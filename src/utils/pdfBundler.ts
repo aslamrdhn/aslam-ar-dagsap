@@ -1,6 +1,11 @@
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { AppSettings, AturanKwitansi, InvoiceRecord } from '../types';
-import { formatRupiah, formatTanggalIndo, terbilang } from './terbilang';
+import {
+  formatRupiah,
+  formatRupiahKurung,
+  formatTanggalIndo,
+  terbilang,
+} from './terbilang';
 
 export interface UploadedPdfAttachment {
   id: string;
@@ -27,6 +32,7 @@ export interface GeneratePdfBundleParams {
   aturanKwitansi: AturanKwitansi;
   daftarNoKwitansi: string[];
   invoices: InvoiceRecord[];
+  potonganKhusus?: number;
   settings: AppSettings;
   tanggalCetakYmd: string;
   orderItems: BundleOrderItem[];
@@ -76,11 +82,13 @@ export async function generateMergedPdfBundle(
     aturanKwitansi,
     daftarNoKwitansi,
     invoices,
+    potonganKhusus = 0,
     settings,
     tanggalCetakYmd,
     orderItems,
     attachments,
   } = params;
+  const safePotongan = Math.max(0, potonganKhusus || 0);
 
   const pdfDoc = await PDFDocument.create();
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -128,7 +136,12 @@ export async function generateMergedPdfBundle(
       const margin = 36;
       const boxWidth = width - margin * 2;
       const topY = height - margin;
-      const minRows = Math.max(5, chunkInvoices.length);
+      const applyPotonganOnThisChunk =
+        safePotongan > 0 && chunkIdx === chunks.length - 1;
+      const minRows = Math.max(
+        5,
+        chunkInvoices.length + (applyPotonganOnThisChunk ? 1 : 0)
+      );
       const dynamicRowH = 18;
       // 176 (header + meta) + (minRows + 2) * rowH + 112 (TTD & footer note)
       const neededBoxHeight = 176 + (minRows + 2) * dynamicRowH + 114;
@@ -295,6 +308,8 @@ export async function generateMergedPdfBundle(
         currentY -= rowH;
         const inv = chunkInvoices[r];
         const globalNo = chunkIdx * chunkSize + r + 1;
+        const isDeductionRow =
+          applyPotonganOnThisChunk && !inv && r === minRows - 1;
 
         page.drawRectangle({
           x: tableLeft,
@@ -305,34 +320,45 @@ export async function generateMergedPdfBundle(
           borderWidth: 1,
         });
 
-        page.drawText(`${globalNo}.`, {
-          x: tableLeft + 8,
-          y: currentY + 5,
-          size: 10.5,
-          font: fontRegular,
-        });
+        if (isDeductionRow) {
+          const potStr = safeText(formatRupiahKurung(safePotongan));
+          const potW = fontRegular.widthOfTextAtSize(potStr, 10.5);
+          page.drawText(potStr, {
+            x: tableLeft + tableWidth - potW - 8,
+            y: currentY + 5,
+            size: 10.5,
+            font: fontRegular,
+          });
+        } else {
+          page.drawText(`${globalNo}.`, {
+            x: tableLeft + 8,
+            y: currentY + 5,
+            size: 10.5,
+            font: fontRegular,
+          });
 
-        if (inv) {
-          page.drawText(safeText(formatTanggalIndo(inv.tglFaktur)), {
-            x: tableLeft + colNoW + 8,
-            y: currentY + 5,
-            size: 10.5,
-            font: fontRegular,
-          });
-          page.drawText(safeText(inv.noFaktur), {
-            x: tableLeft + colNoW + colTglW + 8,
-            y: currentY + 5,
-            size: 10.5,
-            font: fontRegular,
-          });
-          const valStr = safeText(formatRupiah(inv.nominal));
-          const valW = fontRegular.widthOfTextAtSize(valStr, 10.5);
-          page.drawText(valStr, {
-            x: tableLeft + tableWidth - valW - 8,
-            y: currentY + 5,
-            size: 10.5,
-            font: fontRegular,
-          });
+          if (inv) {
+            page.drawText(safeText(formatTanggalIndo(inv.tglFaktur)), {
+              x: tableLeft + colNoW + 8,
+              y: currentY + 5,
+              size: 10.5,
+              font: fontRegular,
+            });
+            page.drawText(safeText(inv.noFaktur), {
+              x: tableLeft + colNoW + colTglW + 8,
+              y: currentY + 5,
+              size: 10.5,
+              font: fontRegular,
+            });
+            const valStr = safeText(formatRupiah(inv.nominal));
+            const valW = fontRegular.widthOfTextAtSize(valStr, 10.5);
+            page.drawText(valStr, {
+              x: tableLeft + tableWidth - valW - 8,
+              y: currentY + 5,
+              size: 10.5,
+              font: fontRegular,
+            });
+          }
         }
       }
 
@@ -347,7 +373,10 @@ export async function generateMergedPdfBundle(
       });
 
       currentY -= rowH + 2;
-      const pageNominal = chunkInvoices.reduce((s, i) => s + i.nominal, 0);
+      const chunkGross = chunkInvoices.reduce((s, i) => s + i.nominal, 0);
+      const pageNominal = applyPotonganOnThisChunk
+        ? Math.max(0, chunkGross - safePotongan)
+        : chunkGross;
       page.drawRectangle({
         x: tableLeft,
         y: currentY,
@@ -416,7 +445,8 @@ export async function generateMergedPdfBundle(
     page: ReturnType<typeof pdfDoc.addPage>,
     topY: number,
     kwInvoices: InvoiceRecord[],
-    noKw: string
+    noKw: string,
+    kwPotongan = 0
   ) => {
     const { width } = page.getSize();
     const margin = 36;
@@ -424,7 +454,8 @@ export async function generateMergedPdfBundle(
     const boxHeight = 310;
     const bottomY = topY - boxHeight;
 
-    const total = kwInvoices.reduce((acc, i) => acc + i.nominal, 0);
+    const grossTotal = kwInvoices.reduce((acc, i) => acc + i.nominal, 0);
+    const total = Math.max(0, grossTotal - Math.max(0, kwPotongan || 0));
     const teksTerbilang = `# ${terbilang(total)} #`;
     const daftarNoFaktur = kwInvoices.map((i) => safeText(i.noFaktur)).join(', ');
     const wajibMaterai = total > 5_000_000;
@@ -590,7 +621,8 @@ export async function generateMergedPdfBundle(
         page,
         height - 36,
         invoices,
-        daftarNoKwitansi[0] || 'KW/DEE/DRAFT'
+        daftarNoKwitansi[0] || 'KW/DEE/DRAFT',
+        safePotongan
       );
     } else {
       for (let i = 0; i < invoices.length; i += 2) {
@@ -600,14 +632,16 @@ export async function generateMergedPdfBundle(
           page,
           height - 36,
           [invoices[i]],
-          daftarNoKwitansi[i] || `KW/DEE/DRAFT-${i + 1}`
+          daftarNoKwitansi[i] || `KW/DEE/DRAFT-${i + 1}`,
+          i === 0 ? safePotongan : 0
         );
         if (invoices[i + 1]) {
           drawSingleKwitansiBox(
             page,
             height - 420,
             [invoices[i + 1]],
-            daftarNoKwitansi[i + 1] || `KW/DEE/DRAFT-${i + 2}`
+            daftarNoKwitansi[i + 1] || `KW/DEE/DRAFT-${i + 2}`,
+            0
           );
         }
       }
@@ -625,7 +659,10 @@ export async function generateMergedPdfBundle(
       const found = attachments.find((a) => a.id === item.attachmentId);
       if (found) {
         try {
-          const extPdf = await PDFDocument.load(found.bytes);
+          const extPdf = await PDFDocument.load(found.bytes.slice());
+          if (extPdf.isEncrypted) {
+            throw new Error(`File PDF "${found.name}" terproteksi password.`);
+          }
           const copiedPages = await pdfDoc.copyPages(extPdf, extPdf.getPageIndices());
           copiedPages.forEach((p) => pdfDoc.addPage(p));
         } catch (err) {

@@ -67,11 +67,13 @@ export function terbilang(nilaiInput: number): string {
       const sisa = n % 1_000_000_000_000;
       return `${konversiInti(depan)} Triliun${sisa > 0 ? ' ' + konversiInti(sisa) : ''}`;
     }
-    return '';
+    const depan = Math.floor(n / 1_000_000_000_000);
+    const sisa = n % 1_000_000_000_000;
+    return `${konversiInti(depan)} Triliun${sisa > 0 ? ' ' + konversiInti(sisa) : ''}`;
   }
 
   const hasil = konversiInti(angka).replace(/\s+/g, ' ').trim();
-  return `${hasil} Rupiah`;
+  return hasil ? `${hasil} Rupiah` : 'Nol Rupiah';
 }
 
 export function formatRupiah(nominal: number, denganRp = true): string {
@@ -81,6 +83,17 @@ export function formatRupiah(nominal: number, denganRp = true): string {
     maximumFractionDigits: 0,
   }).format(Math.round(safeVal));
   return denganRp ? `Rp ${formatted}` : formatted;
+}
+
+export const DEFAULT_POTONGAN_ANTOFROZEN = 11_000;
+
+export function isAntofrozenCustomer(namaPelanggan?: string): boolean {
+  return /anto\s*froz/i.test(namaPelanggan || '');
+}
+
+export function formatRupiahKurung(nominalPotongan: number): string {
+  const absVal = Math.abs(Math.round(Number.isFinite(nominalPotongan) ? nominalPotongan : 0));
+  return `Rp (${formatRupiah(absVal, false)})`;
 }
 
 export function parseTopHari(syarat: string): number {
@@ -96,10 +109,12 @@ export function parseTopHari(syarat: string): number {
 }
 
 export function tambahHariKalender(tglYmd: string, hari: number): string {
-  const parts = tglYmd.split('-').map(Number);
-  if (parts.length !== 3 || isNaN(parts[0])) return tglYmd;
+  const parts = (tglYmd || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return tglYmd;
   const d = new Date(parts[0], parts[1] - 1, parts[2]);
-  d.setDate(d.getDate() + hari);
+  if (isNaN(d.getTime())) return tglYmd;
+  const safeHari = Number.isFinite(hari) ? Math.trunc(hari) : 0;
+  d.setDate(d.getDate() + safeHari);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -109,14 +124,17 @@ export function tambahHariKalender(tglYmd: string, hari: number): string {
 export function hitungUmurHariKerja(tglMulaiYmd?: string, tglSekarangYmd?: string): number {
   if (!tglMulaiYmd) return 0;
   const startParts = tglMulaiYmd.split('-').map(Number);
-  if (startParts.length !== 3) return 0;
+  if (startParts.length !== 3 || startParts.some((n) => !Number.isFinite(n))) return 0;
   const start = new Date(startParts[0], startParts[1] - 1, startParts[2]);
   const end = tglSekarangYmd
     ? (() => {
         const p = tglSekarangYmd.split('-').map(Number);
+        if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) return new Date(NaN);
         return new Date(p[0], p[1] - 1, p[2]);
       })()
     : new Date();
+
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
 
   start.setHours(0, 0, 0, 0);
   end.setHours(0, 0, 0, 0);
@@ -171,18 +189,25 @@ export function formatTanggalKwitansiPendek(tglYmd?: string): string {
     'Des',
   ];
   const parts = tglYmd.split('-').map(Number);
-  if (parts.length !== 3 || isNaN(parts[1])) return tglYmd;
+  if (
+    parts.length !== 3 ||
+    parts.some((n) => !Number.isFinite(n)) ||
+    !bulanSingkat[parts[1] - 1]
+  ) {
+    return tglYmd;
+  }
   const d = parts[2];
-  const m = bulanSingkat[parts[1] - 1] || '';
+  const m = bulanSingkat[parts[1] - 1];
   const yy = String(parts[0]).slice(-2);
   return `${d}-${m}-${yy}`;
 }
 
 export function formatAngkaKwitansiDesimal(nominal: number): string {
+  const safeVal = Number.isFinite(nominal) ? nominal : 0;
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(nominal);
+  }).format(safeVal);
 }
 
 /**
@@ -219,9 +244,15 @@ export function formatTanggalFina(tglYmd?: string): string {
     'Des',
   ];
   const parts = tglYmd.split('-').map(Number);
-  if (parts.length !== 3 || isNaN(parts[1])) return tglYmd;
+  if (
+    parts.length !== 3 ||
+    parts.some((n) => !Number.isFinite(n)) ||
+    !bulanSingkat[parts[1] - 1]
+  ) {
+    return tglYmd;
+  }
   const d = parts[2];
-  const m = bulanSingkat[parts[1] - 1] || '';
+  const m = bulanSingkat[parts[1] - 1];
   const yyyy = parts[0];
   return `${d} ${m} ${yyyy}`;
 }
@@ -230,10 +261,11 @@ export function formatTanggalFina(tglYmd?: string): string {
  * Format Total Faktur gaya FINA AnyWhere: "Rp. 137,117,138" (pemisah ribuan koma)
  */
 export function formatRupiahFina(nominal: number): string {
+  const safeVal = Number.isFinite(nominal) ? nominal : 0;
   const formatted = new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  }).format(Math.round(nominal));
+  }).format(Math.round(safeVal));
   return `Rp. ${formatted}`;
 }
 
@@ -273,14 +305,23 @@ export function formatNomorDokumen(
   dateYmd?: string
 ): string {
   const cleanPrefix = (prefix || 'KW').trim();
+  const safeCounter = Number.isFinite(counter) ? Math.max(0, Math.floor(counter)) : 0;
   // Jika prefix adalah "KW" (tanpa garis miring), gunakan format Excel user: KW0880
   if (!cleanPrefix.includes('/')) {
-    const seq = String(counter).padStart(4, '0');
+    const seq = String(safeCounter).padStart(4, '0');
     return `${cleanPrefix}${seq}`;
   }
-  const now = dateYmd ? new Date(dateYmd) : new Date();
+  let now = new Date();
+  if (dateYmd && /^\d{4}-\d{2}-\d{2}$/.test(dateYmd.trim())) {
+    const [y, m, d] = dateYmd.trim().split('-').map(Number);
+    const localDate = new Date(y, m - 1, d);
+    if (!isNaN(localDate.getTime())) now = localDate;
+  } else if (dateYmd) {
+    const parsed = new Date(dateYmd);
+    if (!isNaN(parsed.getTime())) now = parsed;
+  }
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const seq = String(counter).padStart(3, '0');
+  const seq = String(safeCounter).padStart(3, '0');
   return `${cleanPrefix}/${yy}/${mm}/${seq}`;
 }

@@ -433,6 +433,11 @@ export async function buildSlotPdfBytes(
         const srcPdf = await PDFDocument.load(doc.bytes.slice(), {
           ignoreEncryption: true,
         });
+        if (srcPdf.isEncrypted) {
+          throw new Error(
+            'File PDF terkunci password sehingga isinya tidak dapat disalin. Hapus proteksi password terlebih dahulu.'
+          );
+        }
         const copiedPages = await mergedPdf.copyPages(
           srcPdf,
           srcPdf.getPageIndices()

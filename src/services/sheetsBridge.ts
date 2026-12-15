@@ -178,6 +178,21 @@ const INDO_MONTH_MAP: Record<string, string> = {
   december: '12',
 };
 
+function isValidCalendarYmd(year: number, month: number, day: number): boolean {
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return false;
+  }
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const check = new Date(year, month - 1, day);
+  return (
+    check.getFullYear() === year &&
+    check.getMonth() === month - 1 &&
+    check.getDate() === day
+  );
+}
+
 /**
  * Normalisasi Tanggal dari Google Sheets / Excel:
  * Mendukung ISO (YYYY-MM-DD), DD/MM/YYYY, dan bulan teks Indonesia ("05-Des-26", "1 Desember 2026").
@@ -195,7 +210,10 @@ export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
     .trim();
   if (!s) return fallbackYmd;
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number);
+    return isValidCalendarYmd(y, m, d) ? s : fallbackYmd;
+  }
 
   if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
     const d = new Date(s);
@@ -210,9 +228,10 @@ export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
   // Format YYYY/MM/DD atau YYYY-M-D
   const ymdSlash = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
   if (ymdSlash) {
+    const y = Number(ymdSlash[1]);
     const m = Number(ymdSlash[2]);
     const d = Number(ymdSlash[3]);
-    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+    if (isValidCalendarYmd(y, m, d)) {
       return `${ymdSlash[1]}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     }
   }
@@ -224,7 +243,8 @@ export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
     const monthNum = Number(dmy[2]);
     let y = dmy[3];
     if (y.length === 2) y = '20' + y;
-    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+    const yearNum = Number(y);
+    if (isValidCalendarYmd(yearNum, monthNum, dayNum)) {
       return `${y}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
     }
   }
@@ -239,7 +259,8 @@ export function parseSheetDate(raw: unknown, fallbackYmd = ''): string {
     let y = namedMonth[3];
     if (y.length === 2) y = '20' + y;
     const mappedMonth = INDO_MONTH_MAP[monthKey];
-    if (mappedMonth && dayNum >= 1 && dayNum <= 31) {
+    const yearNum = Number(y);
+    if (mappedMonth && isValidCalendarYmd(yearNum, Number(mappedMonth), dayNum)) {
       return `${y}-${mappedMonth}-${String(dayNum).padStart(2, '0')}`;
     }
   }
@@ -994,6 +1015,7 @@ export async function writeBackToSheets(
     bySheet.set(targetTab, list);
   });
 
+  const succeededTabs: string[] = [];
   for (const [tabName, tabUpdates] of bySheet.entries()) {
     const res = await callServerSheetsProxy({
       action: 'writeBack',
@@ -1014,9 +1036,13 @@ export async function writeBackToSheets(
           message: `Nomor Kwitansi & Tanda Terima berhasil dikunci (${updates.length} faktur) & siap dicetak.`,
         };
       }
+      const prefixMsg =
+        succeededTabs.length > 0
+          ? `Tab ${succeededTabs.join(', ')} tersimpan, namun `
+          : '';
       return {
         ok: false,
-        message: res.error || `Gagal melakukan writeBack ke tab "${tabName}".`,
+        message: `${prefixMsg}${res.error || `gagal melakukan writeBack ke tab "${tabName}"`}.`,
       };
     }
     if (res.data?.localOnly) {
@@ -1026,6 +1052,7 @@ export async function writeBackToSheets(
         message: `Nomor Kwitansi & Tanda Terima berhasil dikunci (${updates.length} faktur) & siap dicetak.`,
       };
     }
+    succeededTabs.push(tabName);
   }
 
   return {

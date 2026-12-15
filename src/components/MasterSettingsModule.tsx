@@ -54,7 +54,7 @@ interface MasterSettingsModuleProps {
   }) => void;
   onResetDemo: () => void;
   onSheetsConnected: (tabs: string[]) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const PRODUCTION_APPS_SCRIPT_REFERENCE = `/**
@@ -171,16 +171,33 @@ function doPost(e) {
     }
 
     if (action === 'issueNumbers') {
-      var count = Math.max(1, Math.min(500, Number(payload.count) || 1));
+      var kwCount = Math.max(0, Math.min(200, Math.floor(Number(payload.kwitansiCount) || 0)));
+      var ttCount = Math.max(0, Math.min(200, Math.floor(Number(payload.ttCount) || 0)));
       var lock = LockService.getScriptLock();
       lock.waitLock(10000);
       try {
         var props = PropertiesService.getScriptProperties();
-        var currentCounter = Number(props.getProperty('KWITANSI_COUNTER') || payload.fallbackCounter || 0);
-        var startCounter = currentCounter + 1;
-        var endCounter = currentCounter + count;
-        props.setProperty('KWITANSI_COUNTER', String(endCounter));
-        return jsonResponse({ ok: true, startCounter: startCounter, endCounter: endCounter });
+        var curKw = Number(props.getProperty('COUNTER_KWITANSI') || 879);
+        var curTT = Number(props.getProperty('COUNTER_TT') || 28);
+        var issuedKwSequences = [];
+        var issuedTTSequences = [];
+        for (var i = 0; i < kwCount; i++) {
+          curKw += 1;
+          issuedKwSequences.push(curKw);
+        }
+        for (var j = 0; j < ttCount; j++) {
+          curTT += 1;
+          issuedTTSequences.push(curTT);
+        }
+        props.setProperty('COUNTER_KWITANSI', String(curKw));
+        props.setProperty('COUNTER_TT', String(curTT));
+        return jsonResponse({
+          ok: true,
+          issuedKwSequences: issuedKwSequences,
+          issuedTTSequences: issuedTTSequences,
+          counterKwitansi: curKw,
+          counterTT: curTT
+        });
       } finally {
         lock.releaseLock();
       }
@@ -419,22 +436,38 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      onNotify('Ukuran file backup JSON maksimal 10 MB', 'error');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (Array.isArray(parsed.invoices) && Array.isArray(parsed.customers)) {
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray(parsed.invoices) &&
+          Array.isArray(parsed.customers)
+        ) {
           onRestoreBackup({
             invoices: parsed.invoices,
             customers: parsed.customers,
-            settings: parsed.settings || settings,
+            settings:
+              parsed.settings && typeof parsed.settings === 'object'
+                ? parsed.settings
+                : settings,
           });
         } else {
-          onNotify('Format file backup JSON tidak valid');
+          onNotify('Format file backup JSON tidak valid', 'error');
         }
       } catch {
-        onNotify('Gagal membaca file JSON');
+        onNotify('Gagal membaca file JSON', 'error');
       }
+    };
+    reader.onerror = () => {
+      onNotify('Gagal membaca file JSON dari perangkat', 'error');
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -974,16 +1007,34 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    onClick={() => {
-                      onSaveCustomers(customers.filter((item) => item.id !== c.id));
-                      onNotify(`Pelanggan ${c.namaPelanggan} dihapus`);
-                    }}
-                    className="p-2 rounded-xl border border-[#1D1D1F]/[0.12] bg-[#FFFFFF] text-[#1D1D1F]/70 cursor-pointer"
-                    aria-label={`Hapus ${c.namaPelanggan}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {confirmDeleteId === c.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        onClick={() => {
+                          onSaveCustomers(customers.filter((item) => item.id !== c.id));
+                          setConfirmDeleteId(null);
+                          onNotify(`Pelanggan ${c.namaPelanggan} dihapus`);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#1D1D1F] text-[#FFFFFF] text-[10px] font-medium cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-1 rounded-full bg-[#F5F5F7] text-[#1D1D1F] text-[10px] font-medium cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmDeleteId(c.id)}
+                      className="p-2 rounded-xl border border-[#1D1D1F]/[0.12] bg-[#FFFFFF] text-[#1D1D1F]/70 cursor-pointer"
+                      aria-label={`Hapus ${c.namaPelanggan}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="text-[11px] text-[#1D1D1F]/65">
@@ -1133,6 +1184,11 @@ export const MasterSettingsModule: React.FC<MasterSettingsModuleProps> = ({
                     onChange={(e) => setFormKolektor(e.target.value)}
                     className="w-full min-h-[40px] px-3.5 py-2 rounded-xl text-xs border border-[#1D1D1F]/[0.08] bg-[#F5F5F7] focus:bg-[#FFFFFF] focus:border-[#0066CC] focus:outline-none"
                   >
+                    {formKolektor && !DEFAULT_COLLECTORS.includes(formKolektor) && (
+                      <option key={formKolektor} value={formKolektor}>
+                        {formKolektor}
+                      </option>
+                    )}
                     {DEFAULT_COLLECTORS.map((col) => (
                       <option key={col} value={col}>
                         {col}

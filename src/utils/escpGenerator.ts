@@ -1,5 +1,10 @@
 import { AppSettings, InvoiceRecord } from '../types';
-import { formatRupiah, formatTanggalIndo, terbilang } from './terbilang';
+import {
+  formatRupiah,
+  formatRupiahKurung,
+  formatTanggalIndo,
+  terbilang,
+} from './terbilang';
 
 const ESC = '\x1B';
 const FF = '\x0C';
@@ -70,6 +75,7 @@ export interface EscpTTParams {
   grandTotalNominal?: number;
   halamanKe?: number;
   totalHalaman?: number;
+  potonganKhusus?: number;
   settings: AppSettings;
   includeEscBytes: boolean;
 }
@@ -86,6 +92,7 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
     grandTotalNominal,
     halamanKe = 1,
     totalHalaman = 1,
+    potonganKhusus = 0,
     settings,
     includeEscBytes,
   } = params;
@@ -119,6 +126,7 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
   );
   lines.push(lineDash);
 
+  const safePotongan = Math.max(0, potonganKhusus || 0);
   const minRows = Math.max(5, invoices.length);
   let pageTotal = 0;
 
@@ -131,12 +139,25 @@ export function generateEscpTandaTerima(params: EscpTTParams): string {
       const fakStr = padRight(inv.noFaktur, 32);
       const nomStr = padLeft(formatRupiah(inv.nominal), 19);
       lines.push(`| ${noStr} | ${tglStr} | ${fakStr} | ${nomStr} |`);
+    } else if (safePotongan > 0 && i === minRows - 1) {
+      // Baris potongan khusus (tanpa No/Tgl/Faktur) tepat di atas TOTAL seperti format Excel Antofrozen
+      lines.push(
+        `| ${padRight('', 4)} | ${padRight('', 12)} | ${padRight('', 32)} | ${padLeft(formatRupiahKurung(safePotongan), 19)} |`
+      );
     } else {
       lines.push(
         `| ${padRight(`${i + 1}.`, 4)} | ${padRight('', 12)} | ${padRight('', 32)} | ${padLeft('', 19)} |`
       );
     }
   }
+
+  if (safePotongan > 0 && invoices.length >= minRows) {
+    lines.push(
+      `| ${padRight('', 4)} | ${padRight('', 12)} | ${padRight('', 32)} | ${padLeft(formatRupiahKurung(safePotongan), 19)} |`
+    );
+  }
+
+  pageTotal = Math.max(0, pageTotal - safePotongan);
 
   lines.push(lineDash);
   const totalLabel =
@@ -182,6 +203,7 @@ export interface EscpKwitansiParams {
   noKwitansi: string;
   untukPembayaran?: string;
   invoices: InvoiceRecord[];
+  potonganKhusus?: number;
   settings: AppSettings;
   tanggalCetakYmd: string;
   includeEscBytes: boolean;
@@ -196,6 +218,7 @@ export function generateEscpKwitansi(params: EscpKwitansiParams): string {
     noKwitansi,
     untukPembayaran,
     invoices,
+    potonganKhusus = 0,
     settings,
     tanggalCetakYmd,
     includeEscBytes,
@@ -203,7 +226,8 @@ export function generateEscpKwitansi(params: EscpKwitansiParams): string {
   const bOn = includeEscBytes ? BOLD_ON : '';
   const bOff = includeEscBytes ? BOLD_OFF : '';
 
-  const total = invoices.reduce((acc, cur) => acc + cur.nominal, 0);
+  const grossTotal = invoices.reduce((acc, cur) => acc + cur.nominal, 0);
+  const total = Math.max(0, grossTotal - Math.max(0, potonganKhusus || 0));
   const teksTerbilang = `# ${terbilang(total)} #`;
   const daftarNoFaktur = invoices.map((i) => i.noFaktur).join(', ');
   const wajibMaterai = total > 5_000_000;
