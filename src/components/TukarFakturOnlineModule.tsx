@@ -139,7 +139,7 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
   // AI Vision Status
   const [aiStatusLoaded, setAiStatusLoaded] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
-  const [aiModel, setAiModel] = useState('gemini-2.5-flash');
+  const [aiModel, setAiModel] = useState('gemini-4-hydrogen');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [aiWarnings, setAiWarnings] = useState<string[]>([]);
 
@@ -764,7 +764,12 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
               (aiAvailable ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-[#0066CC]/10 text-[#0066CC] border border-[#0066CC]/20">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>AI Auto-Sort Aktif · Gemini 2.5 Flash</span>
+                  <span>
+                    AI Auto-Sort Aktif ·{' '}
+                    {aiModel === 'gemini-4-hydrogen'
+                      ? 'Gemini 4 Flash'
+                      : aiModel}
+                  </span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium bg-[#F5F5F7] text-[#1D1D1F]/70 border border-black/[0.08]">

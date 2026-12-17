@@ -1,6 +1,7 @@
+import { GoogleGenAI } from '@google/genai';
 import type { OnlineDocSlot, SegariMetadata } from '../types';
 
-export const SEGARI_AI_MODEL = 'gemini-2.5-flash';
+export const SEGARI_AI_MODEL = 'gemini-4-hydrogen';
 
 export interface AnalyzeFileInput {
   id: string;
@@ -87,16 +88,16 @@ ATURAN EKSTRAKSI METADATA (SANGAT KRITIS):
 Pastikan setiap FILE_ID yang diberikan muncul tepat satu kali di array "classifications".`;
 
 const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
+  type: 'object',
   properties: {
     classifications: {
-      type: 'ARRAY',
+      type: 'array',
       items: {
-        type: 'OBJECT',
+        type: 'object',
         properties: {
-          id: { type: 'STRING' },
+          id: { type: 'string' },
           slot: {
-            type: 'STRING',
+            type: 'string',
             enum: [
               'INVOICE',
               'GOODS_RECEIPT',
@@ -106,10 +107,10 @@ const RESPONSE_SCHEMA = {
               'UNASSIGNED',
             ],
           },
-          pageOrder: { type: 'INTEGER' },
-          detectedLabel: { type: 'STRING' },
-          confidence: { type: 'NUMBER' },
-          reason: { type: 'STRING' },
+          pageOrder: { type: 'integer' },
+          detectedLabel: { type: 'string' },
+          confidence: { type: 'number' },
+          reason: { type: 'string' },
         },
         required: [
           'id',
@@ -122,20 +123,20 @@ const RESPONSE_SCHEMA = {
       },
     },
     metadata: {
-      type: 'OBJECT',
+      type: 'object',
       properties: {
-        noInvoice: { type: 'STRING' },
-        noGR: { type: 'STRING' },
-        noPO: { type: 'STRING' },
-        noFakturPajak: { type: 'STRING' },
-        tglInvoiceYmd: { type: 'STRING' },
-        nominal: { type: 'INTEGER' },
-        topHari: { type: 'INTEGER' },
+        noInvoice: { type: 'string' },
+        noGR: { type: 'string' },
+        noPO: { type: 'string' },
+        noFakturPajak: { type: 'string' },
+        tglInvoiceYmd: { type: 'string' },
+        nominal: { type: 'integer' },
+        topHari: { type: 'integer' },
       },
     },
     warnings: {
-      type: 'ARRAY',
-      items: { type: 'STRING' },
+      type: 'array',
+      items: { type: 'string' },
     },
   },
   required: ['classifications', 'metadata', 'warnings'],
@@ -248,91 +249,63 @@ export async function analyzeSegariDocumentsWithGemini(
     });
   }
 
-  const parts: Array<
-    | { text: string }
-    | { inline_data: { mime_type: 'image/jpeg' | 'image/png'; data: string } }
-  > = [{ text: SEGARI_VISION_PROMPT }];
+  const ai = new GoogleGenAI({
+    apiKey: cleanKey,
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: GEMINI_TIMEOUT_MS,
+    },
+  });
+
+  const inputBlocks: Array<
+    | { type: 'text'; text: string }
+    | {
+        type: 'image';
+        mime_type: 'image/jpeg' | 'image/png';
+        data: string;
+      }
+  > = [];
 
   for (const f of validatedFiles) {
-    parts.push({
+    inputBlocks.push({
+      type: 'text',
       text: `FILE_ID: ${f.id} | FILENAME: ${f.name} | PAGES: ${f.pageCount}`,
     });
-    parts.push({
-      inline_data: {
-        mime_type: f.mimeType,
-        data: f.imageBase64,
-      },
+    inputBlocks.push({
+      type: 'image',
+      mime_type: f.mimeType,
+      data: f.imageBase64,
     });
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${SEGARI_AI_MODEL}:generateContent`;
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': cleanKey,
+    const interactionPromise = ai.interactions.create({
+      model: SEGARI_AI_MODEL,
+      input: inputBlocks,
+      system_instruction: SEGARI_VISION_PROMPT,
+      store: false,
+      generation_config: {
+        thinking_level: 'low',
       },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts,
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA,
-        },
-      }),
-      signal: controller.signal,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: RESPONSE_SCHEMA,
+      },
     });
 
-    if (!resp.ok) {
-      const status = resp.status;
-      if (status === 429) {
-        return {
-          ok: false,
-          code: 'GEMINI_QUOTA_EXCEEDED',
-          error:
-            'Kuota Gemini API sedang penuh (HTTP 429). Tunggu beberapa saat atau lanjutkan dengan mode sortir manual.',
-          model: SEGARI_AI_MODEL,
-        };
-      }
-      if (status === 401 || status === 403) {
-        return {
-          ok: false,
-          code: 'GEMINI_AUTH_ERROR',
-          error:
-            'GEMINI_API_KEY tidak valid atau belum diaktifkan untuk Gemini API (HTTP 401/403). Periksa secret server Anda.',
-          model: SEGARI_AI_MODEL,
-        };
-      }
-      return {
-        ok: false,
-        code: 'GEMINI_UPSTREAM_ERROR',
-        error: `Layanan AI Vision mengembalikan error (HTTP ${status}). Anda tetap dapat memilah dokumen secara manual.`,
-        model: SEGARI_AI_MODEL,
-      };
-    }
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeoutHandle = setTimeout(() => {
+        const abortErr = new Error('Gemini interaction request timed out');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      }, GEMINI_TIMEOUT_MS);
+    });
 
-    const payload = (await resp.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-    };
-
-    const rawText =
-      payload?.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || '')
-        .join('')
-        .trim() || '';
+    const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+    const rawText = interaction.output_text?.trim() || '';
 
     if (!rawText) {
       return {
@@ -436,18 +409,71 @@ export async function analyzeSegariDocumentsWithGemini(
       warnings,
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const errStatus =
+      err && typeof err === 'object' && 'status' in err
+        ? Number((err as { status?: unknown }).status)
+        : NaN;
+
     const isAbort =
-      err instanceof Error &&
-      (err.name === 'AbortError' || /abort/i.test(err.message));
+      (err instanceof Error && err.name === 'AbortError') ||
+      /abort|timed out|timeout/i.test(errMsg);
+    if (isAbort) {
+      return {
+        ok: false,
+        code: 'GEMINI_TIMEOUT',
+        error:
+          'Analisis AI Vision melebihi batas waktu 45 detik. Silakan coba lagi atau gunakan mode sortir manual.',
+        model: SEGARI_AI_MODEL,
+      };
+    }
+
+    if (
+      errStatus === 429 ||
+      /429|RESOURCE_EXHAUSTED|quota/i.test(errMsg)
+    ) {
+      return {
+        ok: false,
+        code: 'GEMINI_QUOTA_EXCEEDED',
+        error:
+          'Kuota Gemini API sedang penuh (HTTP 429). Tunggu beberapa saat atau lanjutkan dengan mode sortir manual.',
+        model: SEGARI_AI_MODEL,
+      };
+    }
+
+    if (
+      errStatus === 401 ||
+      errStatus === 403 ||
+      /401|403|PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(errMsg)
+    ) {
+      return {
+        ok: false,
+        code: 'GEMINI_AUTH_ERROR',
+        error:
+          'GEMINI_API_KEY tidak valid atau belum diaktifkan untuk Gemini API (HTTP 401/403). Periksa secret server Anda.',
+        model: SEGARI_AI_MODEL,
+      };
+    }
+
+    if (Number.isFinite(errStatus) && errStatus >= 400) {
+      return {
+        ok: false,
+        code: 'GEMINI_UPSTREAM_ERROR',
+        error: `Layanan AI Vision mengembalikan error (HTTP ${errStatus}). Anda tetap dapat memilah dokumen secara manual.`,
+        model: SEGARI_AI_MODEL,
+      };
+    }
+
     return {
       ok: false,
-      code: isAbort ? 'GEMINI_TIMEOUT' : 'GEMINI_NETWORK_ERROR',
-      error: isAbort
-        ? 'Analisis AI Vision melebihi batas waktu 45 detik. Silakan coba lagi atau gunakan mode sortir manual.'
-        : 'Gagal menghubungi server Gemini API. Anda tetap dapat memilah dokumen secara manual.',
+      code: 'GEMINI_NETWORK_ERROR',
+      error:
+        'Gagal menghubungi server Gemini API. Anda tetap dapat memilah dokumen secara manual.',
       model: SEGARI_AI_MODEL,
     };
   } finally {
-    clearTimeout(timeoutHandle);
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
   }
 }
