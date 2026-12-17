@@ -274,6 +274,50 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
     return Math.abs(matchedInvoice.nominal - meta.nominal) > 10;
   }, [matchedInvoice, meta.nominal]);
 
+  // Cross-fill field Langkah 3A yang masih kosong otomatis dari Google Sheets saat No. Invoice cocok
+  useEffect(() => {
+    if (!matchedInvoice) return;
+    const matchedCust = customers.find(
+      (c) =>
+        c.namaPelanggan.toUpperCase().trim() ===
+        matchedInvoice.namaPelanggan.toUpperCase().trim()
+    );
+    const grMatch = (matchedInvoice.catatan || '').match(
+      /([0-9A-Za-z-]+-GR-[0-9A-Za-z -]+)/i
+    );
+    setMeta((prev) => {
+      const nextTgl = prev.tglInvoiceYmd || matchedInvoice.tglFaktur || '';
+      const nextNominal =
+        prev.nominal && prev.nominal > 0
+          ? prev.nominal
+          : matchedInvoice.nominal > 0
+            ? Math.round(matchedInvoice.nominal)
+            : 0;
+      const nextGr = prev.noGR || (grMatch ? grMatch[1].trim() : '');
+      const nextTop =
+        prev.topHari && prev.topHari !== 14
+          ? prev.topHari
+          : matchedCust?.topHari && matchedCust.topHari > 0
+            ? matchedCust.topHari
+            : prev.topHari || 14;
+      if (
+        nextTgl === prev.tglInvoiceYmd &&
+        nextNominal === prev.nominal &&
+        nextGr === prev.noGR &&
+        nextTop === prev.topHari
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        tglInvoiceYmd: nextTgl,
+        nominal: nextNominal,
+        noGR: nextGr,
+        topHari: nextTop,
+      };
+    });
+  }, [matchedInvoice, customers]);
+
   const unassignedDocs = useMemo(
     () => docs.filter((d) => d.slot === 'UNASSIGNED'),
     [docs]
@@ -408,20 +452,51 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
 
       if (data.metadata) {
         const aiMeta = data.metadata;
-        setMeta((prev) => ({
-          ...prev,
-          noInvoice: aiMeta.noInvoice?.trim() || prev.noInvoice,
-          noGR: aiMeta.noGR?.trim() || prev.noGR,
-          noPO: aiMeta.noPO?.trim() || prev.noPO,
-          noFakturPajak: aiMeta.noFakturPajak?.trim() || prev.noFakturPajak,
-          tglInvoiceYmd: aiMeta.tglInvoiceYmd?.trim() || prev.tglInvoiceYmd,
-          nominal:
-            aiMeta.nominal && aiMeta.nominal > 0 ? aiMeta.nominal : prev.nominal,
-          topHari:
-            aiMeta.topHari && aiMeta.topHari > 0
-              ? aiMeta.topHari
-              : prev.topHari || 14,
-        }));
+        setMeta((prev) => {
+          const nextInvNo = aiMeta.noInvoice?.trim() || prev.noInvoice;
+          const sheetInv = nextInvNo
+            ? invoices.find((i) => i.noFaktur.trim() === nextInvNo)
+            : undefined;
+          const sheetCust = sheetInv
+            ? customers.find(
+                (c) =>
+                  c.namaPelanggan.toUpperCase().trim() ===
+                  sheetInv.namaPelanggan.toUpperCase().trim()
+              )
+            : undefined;
+          const sheetGrMatch = (sheetInv?.catatan || '').match(
+            /([0-9A-Za-z-]+-GR-[0-9A-Za-z -]+)/i
+          );
+          return {
+            ...prev,
+            noInvoice: nextInvNo,
+            noGR:
+              aiMeta.noGR?.trim() ||
+              prev.noGR ||
+              (sheetGrMatch ? sheetGrMatch[1].trim() : ''),
+            noPO: aiMeta.noPO?.trim() || prev.noPO,
+            noFakturPajak: aiMeta.noFakturPajak?.trim() || prev.noFakturPajak,
+            tglInvoiceYmd:
+              aiMeta.tglInvoiceYmd?.trim() ||
+              prev.tglInvoiceYmd ||
+              sheetInv?.tglFaktur ||
+              '',
+            nominal:
+              aiMeta.nominal && aiMeta.nominal > 0
+                ? aiMeta.nominal
+                : prev.nominal > 0
+                  ? prev.nominal
+                  : sheetInv?.nominal && sheetInv.nominal > 0
+                    ? Math.round(sheetInv.nominal)
+                    : 0,
+            topHari:
+              aiMeta.topHari && aiMeta.topHari > 0
+                ? aiMeta.topHari
+                : sheetCust?.topHari && sheetCust.topHari > 0
+                  ? sheetCust.topHari
+                  : prev.topHari || 14,
+          };
+        });
       }
 
       if (data.warnings && data.warnings.length > 0) {

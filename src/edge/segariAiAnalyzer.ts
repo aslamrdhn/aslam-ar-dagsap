@@ -133,6 +133,15 @@ const RESPONSE_SCHEMA = {
         nominal: { type: 'integer' },
         topHari: { type: 'integer' },
       },
+      required: [
+        'noInvoice',
+        'noGR',
+        'noPO',
+        'noFakturPajak',
+        'tglInvoiceYmd',
+        'nominal',
+        'topHari',
+      ],
     },
     warnings: {
       type: 'array',
@@ -149,15 +158,89 @@ function sanitizeNoInvoice(raw: unknown): string {
   return s;
 }
 
+const BULAN_MAP: Record<string, string> = {
+  jan: '01',
+  januari: '01',
+  feb: '02',
+  peb: '02',
+  februari: '02',
+  mar: '03',
+  maret: '03',
+  apr: '04',
+  april: '04',
+  mei: '05',
+  may: '05',
+  jun: '06',
+  juni: '06',
+  jul: '07',
+  juli: '07',
+  agu: '08',
+  ags: '08',
+  agustus: '08',
+  aug: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  okt: '10',
+  oktober: '10',
+  oct: '10',
+  nov: '11',
+  nop: '11',
+  november: '11',
+  des: '12',
+  desember: '12',
+  dec: '12',
+};
+
 function sanitizeYmd(raw: unknown): string {
   const s = String(raw ?? '').trim();
+  if (!s) return '';
+
+  // ISO YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     const [y, m, d] = s.split('-').map(Number);
     if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
       return s;
     }
   }
+
+  // DD/MM/YYYY atau DD-MM-YYYY
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const d = Number(dmy[1]);
+    const m = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // "12 Des 2026" / "12 Desember 2026"
+  const textDate = s.match(/^(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})$/);
+  if (textDate) {
+    const d = Number(textDate[1]);
+    const mStr = BULAN_MAP[textDate[2].toLowerCase()];
+    const y = Number(textDate[3]);
+    if (mStr && y >= 2000 && y <= 2100 && d >= 1 && d <= 31) {
+      return `${y}-${mStr}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
   return '';
+}
+
+function parseRupiahInteger(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  }
+  const s = String(raw ?? '').trim();
+  if (!s) return 0;
+  // Strip trailing decimals like ,00 or .00 then remove non-digits
+  const withoutDec = s.replace(/([.,]\d{1,2})$/, '');
+  const digits = withoutDec.replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  const val = parseInt(digits, 10);
+  return Number.isFinite(val) && val > 0 ? val : 0;
 }
 
 function sanitizeSlot(raw: unknown): OnlineDocSlot {
@@ -381,7 +464,7 @@ export async function analyzeSegariDocumentsWithGemini(
       parsed.metadata && typeof parsed.metadata === 'object'
         ? parsed.metadata
         : {};
-    const parsedNominal = Math.round(Number(rawMeta.nominal));
+    const parsedNominal = parseRupiahInteger(rawMeta.nominal);
     const parsedTop = Math.round(Number(rawMeta.topHari));
 
     const metadata: Partial<SegariMetadata> = {
@@ -390,7 +473,7 @@ export async function analyzeSegariDocumentsWithGemini(
       noPO: String(rawMeta.noPO ?? '').trim(),
       noFakturPajak: String(rawMeta.noFakturPajak ?? '').trim(),
       tglInvoiceYmd: sanitizeYmd(rawMeta.tglInvoiceYmd),
-      nominal: Number.isFinite(parsedNominal) && parsedNominal > 0 ? parsedNominal : 0,
+      nominal: parsedNominal,
       topHari: Number.isFinite(parsedTop) && parsedTop > 0 ? parsedTop : 14,
     };
 
