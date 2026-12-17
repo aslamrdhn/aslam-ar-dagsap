@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import type { OnlineDocSlot, SegariMetadata } from '../types';
 
-export const SEGARI_AI_MODEL = 'gemini-4-hydrogen';
+export const SEGARI_AI_MODEL = 'gemini-3.5-flash-lite';
 
 export interface AnalyzeFileInput {
   id: string;
@@ -41,7 +41,7 @@ const VALID_SLOTS = new Set<OnlineDocSlot>([
 
 const MAX_FILES_PER_BATCH = 15;
 const MAX_TOTAL_BASE64_CHARS = 8_500_000;
-const GEMINI_TIMEOUT_MS = 45_000;
+const GEMINI_TIMEOUT_MS = 90_000;
 
 const SEGARI_VISION_PROMPT = `Kamu adalah auditor dokumen AR (Account Receivable) PT Dagsap Endura Eatore untuk proses Tukar Faktur Online ke PT Sayur Untuk Semua (Segari · Category DRY).
 
@@ -287,7 +287,7 @@ export async function analyzeSegariDocumentsWithGemini(
       system_instruction: SEGARI_VISION_PROMPT,
       store: false,
       generation_config: {
-        thinking_level: 'low',
+        thinking_level: 'minimal',
       },
       response_format: {
         type: 'text',
@@ -423,7 +423,7 @@ export async function analyzeSegariDocumentsWithGemini(
         ok: false,
         code: 'GEMINI_TIMEOUT',
         error:
-          'Analisis AI Vision melebihi batas waktu 45 detik. Silakan coba lagi atau gunakan mode sortir manual.',
+          'Analisis AI Vision melebihi batas waktu 90 detik. Silakan coba lagi atau gunakan mode sortir manual.',
         model: SEGARI_AI_MODEL,
       };
     }

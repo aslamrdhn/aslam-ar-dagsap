@@ -139,7 +139,7 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
   // AI Vision Status
   const [aiStatusLoaded, setAiStatusLoaded] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
-  const [aiModel, setAiModel] = useState('gemini-4-hydrogen');
+  const [aiModel, setAiModel] = useState('gemini-3.5-flash-lite');
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [aiWarnings, setAiWarnings] = useState<string[]>([]);
 
@@ -320,10 +320,14 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
     setAiNotice(null);
     setAiWarnings([]);
 
+    const clientAbort = new AbortController();
+    const clientTimer = window.setTimeout(() => clientAbort.abort(), 95_000);
+
     try {
       const resp = await fetch('/api/segari/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: clientAbort.signal,
         body: JSON.stringify({
           files: targetDocs.slice(0, 15).map((d) => ({
             id: d.id,
@@ -435,6 +439,7 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
         'Koneksi ke layanan AI Vision terganggu. Seluruh file tetap tersimpan dan siap dipetakan secara manual.'
       );
     } finally {
+      window.clearTimeout(clientTimer);
       if (batchVersionRef.current === runVersion) {
         setIsAnalyzingAi(false);
       }
@@ -766,9 +771,11 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
                     AI Auto-Sort Aktif ·{' '}
-                    {aiModel === 'gemini-4-hydrogen'
-                      ? 'Gemini 4 Flash'
-                      : aiModel}
+                    {aiModel === 'gemini-3.5-flash-lite'
+                      ? 'Gemini 3.5 Flash Lite'
+                      : aiModel === 'gemini-4-hydrogen'
+                        ? 'Gemini 4 Flash'
+                        : aiModel}
                   </span>
                 </span>
               ) : (
@@ -915,9 +922,22 @@ export const TukarFakturOnlineModule: React.FC<TukarFakturOnlineModuleProps> = (
         </div>
 
         {aiNotice && (
-          <div className="flex items-start gap-2.5 px-4 py-3 rounded-2xl bg-[#F5F5F7] border border-[#1D1D1F]/12 text-xs text-[#1D1D1F]">
-            <AlertCircle className="w-4 h-4 text-[#0066CC] shrink-0 mt-0.5" />
-            <span>{aiNotice}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 rounded-2xl bg-[#F5F5F7] border border-[#1D1D1F]/12 text-xs text-[#1D1D1F]">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[#0066CC] shrink-0 mt-0.5" />
+              <span>{aiNotice}</span>
+            </div>
+            {aiAvailable && docs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => runAiAnalysis(docs)}
+                disabled={isAnalyzingAi}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-[#0066CC] text-[#FFFFFF] hover:bg-[#0066CC]/90 disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Coba Analisis AI Lagi</span>
+              </button>
+            )}
           </div>
         )}
 

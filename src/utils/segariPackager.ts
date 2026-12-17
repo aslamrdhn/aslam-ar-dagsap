@@ -319,7 +319,7 @@ export async function prepareUploadedFile(
       const page1 = await pdf.getPage(1);
       const baseViewport = page1.getViewport({ scale: 1 });
       const longestSide = Math.max(baseViewport.width, baseViewport.height, 1);
-      const scale = Math.min(1024 / longestSide, 2);
+      const scale = Math.min(900 / longestSide, 2);
       const viewport = page1.getViewport({ scale });
 
       const canvas = document.createElement('canvas');
@@ -339,7 +339,7 @@ export async function prepareUploadedFile(
         viewport,
       }).promise;
 
-      const thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      const thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.68);
       const aiImageBase64 = thumbnailDataUrl.replace(
         /^data:image\/jpeg;base64,/,
         ''
@@ -372,7 +372,7 @@ export async function prepareUploadedFile(
   const srcW = Math.max(1, img.naturalWidth || img.width);
   const srcH = Math.max(1, img.naturalHeight || img.height);
   const longestSide = Math.max(srcW, srcH);
-  const scale = longestSide > 1024 ? 1024 / longestSide : 1;
+  const scale = longestSide > 900 ? 900 / longestSide : 1;
 
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(srcW * scale));
@@ -385,7 +385,7 @@ export async function prepareUploadedFile(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-  const thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.75);
+  const thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.68);
   const aiImageBase64 = thumbnailDataUrl.replace(
     /^data:image\/jpeg;base64,/,
     ''
