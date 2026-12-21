@@ -144,8 +144,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
   const [modeOverrides, setModeOverrides] = useState<
     Record<string, AturanKwitansi>
   >({});
-  const [includeTTOverrides, setIncludeTTOverrides] = useState<
-    Record<string, boolean>
+  const [ttModeOverrides, setTTModeOverrides] = useState<
+    Record<string, AturanKwitansi>
   >({});
   const [keteranganOverrides, setKeteranganOverrides] = useState<
     Record<string, string>
@@ -209,10 +209,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       const defaultMode: AturanKwitansi = master?.aturanKwitansi || 'Gabung';
       const activeMode: AturanKwitansi =
         modeOverrides[namaPelanggan] || defaultMode;
-      const includeTT =
-        includeTTOverrides[namaPelanggan] !== undefined
-          ? includeTTOverrides[namaPelanggan]
-          : true;
+      const activeTTMode: AturanKwitansi =
+        ttModeOverrides[namaPelanggan] || 'Gabung';
+      const includeTT = activeTTMode !== 'Tidak Wajib';
 
       // Perbaikan D4: Untuk Mode Gabung, hanya boleh "Pakai Nomor Lama" jika SEMUA faktur di grup ini sudah punya noKwitansi yang SAMA
       const existingKwSet = new Set(
@@ -250,6 +249,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         invoices: invs,
         master,
         activeMode,
+        activeTTMode,
         includeTT,
         isAntofrozen,
         potonganKhusus,
@@ -263,7 +263,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
     selectedInvoices,
     customers,
     modeOverrides,
-    includeTTOverrides,
+    ttModeOverrides,
     reuseOldNumberOverrides,
     potonganOverrides,
   ]);
@@ -308,8 +308,8 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
       const potongan = Math.max(0, cg.potonganKhusus || 0);
       const customerGrandTotal = Math.max(0, customerGrossTotal - potongan);
 
-      // 1. Tanda Terima pagination (otomatis A4 utuh jika > 5 faktur, menyatu 1 lembar hingga 96 faktur)
-      if (cg.includeTT) {
+      // 1. Tanda Terima generation (Gabung: otomatis A4 utuh jika > 5 faktur | Pisah: 1 TT per faktur)
+      if (cg.activeTTMode === 'Gabung') {
         const ttLockKey = `TT_CUST_${cg.namaPelanggan}`;
         const allHaveSameTT =
           cg.invoices.every((i) => Boolean(i.noTandaTerima)) &&
@@ -353,6 +353,45 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
             totalHalaman: chunks.length,
             keterangan: customKet,
             isFullPageA4,
+          });
+        });
+      } else if (cg.activeTTMode === 'Pisah') {
+        cg.invoices.forEach((inv, invIdx) => {
+          const ttLockKey = `TT_P_${inv.id}`;
+          const useExistingForThisInvoice =
+            cg.reuseOldNumber && Boolean(inv.noTandaTerima);
+
+          let noTT: string;
+          if (lockedNumbersMap[ttLockKey]) {
+            noTT = lockedNumbersMap[ttLockKey];
+          } else if (useExistingForThisInvoice && inv.noTandaTerima) {
+            noTT = inv.noTandaTerima;
+          } else {
+            ttKeysNeeded.push(ttLockKey);
+            noTT = formatNomorDokumen(
+              'TT/DEE',
+              runningTTCounter++,
+              tanggalCetak
+            );
+          }
+
+          const ttPotongan = invIdx === 0 && potongan > 0 ? potongan : 0;
+          const netNominal = Math.max(0, inv.nominal - ttPotongan);
+
+          ttGroups.push({
+            id: `TT-P-${inv.id}`,
+            noTandaTerima: noTT,
+            namaPelanggan: cg.namaPelanggan,
+            invoices: [inv],
+            startIndex: 0,
+            totalNominal: netNominal,
+            grandTotalNominal: netNominal,
+            potonganKhusus: ttPotongan > 0 ? ttPotongan : undefined,
+            tanggal: tanggalCetak,
+            halamanKe: 1,
+            totalHalaman: 1,
+            keterangan: customKet,
+            isFullPageA4: false,
           });
         });
       }
@@ -468,8 +507,19 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         const custKws = kwitansiGroups.filter(
           (k) => k.namaPelanggan === cg.namaPelanggan
         );
-        custTTs.forEach((tt) => rawQueue.push({ kind: 'TT', tt }));
-        custKws.forEach((kw) => rawQueue.push({ kind: 'KW', kw }));
+        if (
+          cg.activeTTMode === 'Pisah' &&
+          cg.activeMode === 'Pisah' &&
+          custTTs.length === custKws.length
+        ) {
+          custTTs.forEach((tt, idx) => {
+            rawQueue.push({ kind: 'TT', tt });
+            rawQueue.push({ kind: 'KW', kw: custKws[idx] });
+          });
+        } else {
+          custTTs.forEach((tt) => rawQueue.push({ kind: 'TT', tt }));
+          custKws.forEach((kw) => rawQueue.push({ kind: 'KW', kw }));
+        }
       });
     } else if (activePrintSequenceMode === 'PISAH_LEMBAR_TT_KW') {
       tandaTerimaGroups.forEach((tt) => rawQueue.push({ kind: 'TT', tt }));
@@ -774,9 +824,14 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         });
       }
 
+      const getTTLockKey = (tt: TandaTerimaGroupPreview) =>
+        tt.id.startsWith('TT-P-')
+          ? `TT_P_${tt.id.replace('TT-P-', '')}`
+          : `TT_CUST_${tt.namaPelanggan}`;
+
       if (shouldLockTT) {
         tandaTerimaGroups.forEach((tt) => {
-          const k = `TT_CUST_${tt.namaPelanggan}`;
+          const k = getTTLockKey(tt);
           if (!newLockedMap[k]) newLockedMap[k] = tt.noTandaTerima;
         });
       }
@@ -796,7 +851,7 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
 
       const frozenTTGroups: TandaTerimaGroupPreview[] = tandaTerimaGroups.map(
         (tt) => {
-          const lockKey = `TT_CUST_${tt.namaPelanggan}`;
+          const lockKey = getTTLockKey(tt);
           return {
             ...tt,
             noTandaTerima: newLockedMap[lockKey] || tt.noTandaTerima,
@@ -944,7 +999,9 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
         });
       } else {
         const tt = item.tt;
-        const lockKey = `TT_CUST_${tt.namaPelanggan}`;
+        const lockKey = tt.id.startsWith('TT-P-')
+          ? `TT_P_${tt.id.replace('TT-P-', '')}`
+          : `TT_CUST_${tt.namaPelanggan}`;
         const needsNewTT =
           newTTKeysToIssue.includes(lockKey) && !lockedNumbersMap[lockKey];
 
@@ -1639,63 +1696,65 @@ export const GeneratorModule: React.FC<GeneratorModuleProps> = ({
                             </label>
                             <span
                               className={`text-[11px] font-medium ${
+                                cg.activeTTMode === 'Gabung' &&
                                 cg.invoices.length > 5
                                   ? 'text-[#0066CC]'
                                   : 'text-[#1D1D1F]/60'
                               }`}
                             >
-                              {cg.invoices.length > 5
+                              {cg.activeTTMode === 'Tidak Wajib'
+                                ? 'Nonaktif'
+                                : cg.activeTTMode === 'Pisah'
+                                ? `${cg.invoices.length} TT terpisah (1/2 hal)`
+                                : cg.invoices.length > 5
                                 ? 'Otomatis A4 Utuh (>5 faktur)'
                                 : '1/2 Hal (≤5 faktur)'}
                             </span>
                           </div>
-                          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#1D1D1F]/[0.07] border border-[#1D1D1F]/[0.1]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIncludeTTOverrides((prev) => ({
-                                  ...prev,
-                                  [cg.namaPelanggan]: true,
-                                }));
-                                setLockedNumbersMap({});
-                                if (activePrintSequenceMode === 'HANYA_KW') {
-                                  updateCalibration({
-                                    urutanCetakDuaDokumen:
-                                      'PASANGKAN_PER_PELANGGAN',
-                                  });
-                                }
-                              }}
-                              className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
-                                cg.includeTT
-                                  ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
-                                  : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
-                              }`}
-                            >
-                              Cetak Tanda Terima
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIncludeTTOverrides((prev) => ({
-                                  ...prev,
-                                  [cg.namaPelanggan]: false,
-                                }));
-                                setLockedNumbersMap({});
-                                if (activePrintSequenceMode === 'HANYA_TT') {
-                                  updateCalibration({
-                                    urutanCetakDuaDokumen:
-                                      'PASANGKAN_PER_PELANGGAN',
-                                  });
-                                }
-                              }}
-                              className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
-                                !cg.includeTT
-                                  ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
-                                  : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
-                              }`}
-                            >
-                              Tanpa Tanda Terima
-                            </button>
+                          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#1D1D1F]/[0.07] border border-[#1D1D1F]/[0.1]">
+                            {(
+                              [
+                                { mode: 'Gabung', label: 'Gabungan (1 TT)' },
+                                { mode: 'Pisah', label: 'Sendiri / Pisah' },
+                                { mode: 'Tidak Wajib', label: 'Tanpa TT' },
+                              ] as { mode: AturanKwitansi; label: string }[]
+                            ).map(({ mode, label }) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => {
+                                  setTTModeOverrides((prev) => ({
+                                    ...prev,
+                                    [cg.namaPelanggan]: mode,
+                                  }));
+                                  setLockedNumbersMap({});
+                                  if (
+                                    mode !== 'Tidak Wajib' &&
+                                    activePrintSequenceMode === 'HANYA_KW'
+                                  ) {
+                                    updateCalibration({
+                                      urutanCetakDuaDokumen:
+                                        'PASANGKAN_PER_PELANGGAN',
+                                    });
+                                  } else if (
+                                    mode === 'Tidak Wajib' &&
+                                    activePrintSequenceMode === 'HANYA_TT'
+                                  ) {
+                                    updateCalibration({
+                                      urutanCetakDuaDokumen:
+                                        'PASANGKAN_PER_PELANGGAN',
+                                    });
+                                  }
+                                }}
+                                className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                                  cg.activeTTMode === mode
+                                    ? 'bg-[#1D1D1F] text-[#FFFFFF] shadow-xs'
+                                    : 'text-[#1D1D1F]/70 hover:text-[#1D1D1F]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
                           </div>
                         </div>
 
